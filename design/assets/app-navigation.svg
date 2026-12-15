@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="body" x1="24" y1="0" x2="101" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#5596ee"/><stop offset=".46" stop-color="#2668cb"/><stop offset="1" stop-color="#14346f"/></linearGradient>
+    <linearGradient id="edge" x1="30" y1="0" x2="93" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#bedbff" stop-opacity=".85"/><stop offset=".45" stop-color="#75a7ed" stop-opacity=".15"/><stop offset="1" stop-color="#2b589f" stop-opacity=".5"/></linearGradient>
+    <linearGradient id="arrow" x1="48" y1="41" x2="85" y2="91" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset=".6" stop-color="#edf5ff"/><stop offset="1" stop-color="#abcaf5"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(28 10) rotate(59) scale(104 99)" gradientUnits="userSpaceOnUse"><stop stop-color="#c1e0ff" stop-opacity=".22"/><stop offset="1" stop-color="#93caff" stop-opacity="0"/></radialGradient>
+    <filter id="shadow" x="18" y="22" width="92" height="91" filterUnits="userSpaceOnUse"><feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#102858" flood-opacity=".45"/></filter>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="35" fill="url(#body)"/>
+  <rect x="1" y="1" width="126" height="126" rx="35" fill="url(#light)"/>
+  <rect x="1.5" y="1.5" width="125" height="125" rx="34.5" stroke="url(#edge)" stroke-width="1"/>
+  <circle cx="64" cy="64" r="43" stroke="#d4e7ff" stroke-opacity=".13" stroke-width=".8"/>
+  <path d="M64 18v5M105 64h5M64 105v5M18 64h5" stroke="#daebff" stroke-opacity=".36" stroke-width="1.2"/>
+  <path d="M36 25C48 20 66 20 78 25" stroke="#fff" stroke-opacity=".12" stroke-width="1"/>
+  <g filter="url(#shadow)">
+    <path d="M88.9 34.1c2.6-1.1 5.1 1.4 4 4L70.6 94c-.9 2.3-4.2 2.2-5-.1l-8.2-23.1a2 2 0 0 0-1.2-1.2L33.1 61.4c-2.3-.8-2.4-4.1-.1-5l55.9-22.3Z" fill="url(#arrow)"/>
+    <path d="m91.6 35.4-33 33 9.6 26.3 23.4-59.3Z" fill="#c9defa" fill-opacity=".8"/>
+    <path d="m34.6 58.9 22.6 8.3 31.5-31.5" stroke="#fff" stroke-opacity=".72" stroke-width="1.15"/>
+  </g>
+</svg>

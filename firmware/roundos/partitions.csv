@@ -1,0 +1,5 @@
+# Dedicated settings area; full factory backup is the rollback source.
+# Name,Type,SubType,Offset,Size
+factory,app,factory,0x200000,0x800000
+nvs,data,nvs,0x1f00000,0x6000
+phy_init,data,phy,0x1f06000,0x1000

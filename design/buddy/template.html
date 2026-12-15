@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>RoundOS · 交互预览</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100svh;background:#101318;color:#eef4fa;display:grid;place-content:center;justify-items:center;font:15px system-ui}main{width:min(88vw,65svh,466px);border-radius:50%;box-shadow:0 0 0 5px #333841,0 16px 48px #0008;touch-action:none;user-select:none}main>svg{width:100%;height:auto;display:block}button{color:white;border:0;background:#252c38;padding:10px 16px;border-radius:22px;font:inherit}button[aria-pressed=true]{background:#154441;color:#8affe9}nav{display:flex;gap:8px;margin-top:24px;justify-content:center;flex-wrap:wrap}p{font-size:13px;color:#9ca9bc}main g{cursor:pointer}main image{pointer-events:none}main>svg>g[data-frame]{pointer-events:bounding-box}nav+nav{margin-top:12px}#sky button{font-size:14px;padding:8px 13px}</style>
+<main><!--FACE--></main><nav><button>待机</button><button>执行</button><button>完成</button><button>异常</button></nav><nav id="sky" aria-label="天气效果"><button>关闭</button><button>晴天</button><button>多云</button><button>雨天</button><button>雪天</button><button>大风</button></nav><p>示例数据 · 上下滑动切换项目，长按模拟录音</p>
+<script>
+const img=/*SPRITES*/,face=document.querySelector('main>svg'),pet=face.querySelectorAll(':scope>g[transform^="translate"]')[1],[q,project,s]=face.querySelectorAll(':scope>text'),bar=face.querySelectorAll(':scope>rect')[1],buttons=[...document.querySelectorAll('nav:first-of-type button')];
+const skies=/*SKIES*/, choice=[...document.querySelectorAll('#sky button')];
+let kind=2;
+function showSky(){
+ face.querySelector('#weather').innerHTML=skies.frames[kind][n%64].map(([id,x,y,a])=>{
+  const {w,h,uri}=skies.sprites[id];
+  return '<image x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" opacity="'+a/255+'" href="'+uri+'"/>';
+ }).join('');
+ choice.forEach((b,i)=>b.setAttribute('aria-pressed',i===kind));
+}
+choice.forEach((b,i)=>b.onclick=()=>{kind=i;showSky()});
+const names=['开发板','项目 B','项目 C'];let index=0,n=0,mode=1,hold=false,tap=0;
+function update(){
+ showSky();
+ const frame=hold?12+n%4:tap?16+n%5:[n%6,6+n%6,16+n%5,21+n%8][mode];
+ if(pet.dataset.frame!=frame){pet.firstElementChild.innerHTML=img[frame];pet.dataset.frame=frame}
+ const wave=face.querySelector('#wave');wave.setAttribute('opacity',hold?1:0);
+ if(hold)[...wave.children].forEach((b,i)=>{const v=6+Math.abs(Math.sin(n+i*2))*24;b.setAttribute('y',381-v/2);b.setAttribute('height',v)});
+ bar.previousElementSibling.setAttribute('width',hold||mode===0?0:184);
+ q.textContent='7d  81%';
+ project.textContent=hold?'':names[index]+'   '+(index+1)+'/3';
+ s.setAttribute('y',397);
+ s.textContent=hold?'':['','修改文件   2 / 5','已完成','等待确认'][mode];
+ bar.setAttribute('width',hold?0:[0,74,184,0][mode]);bar.setAttribute('fill',hold?'#ff8798':'#39f5cb');
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
+}
+let timer,start=null;
+const pos=e=>[(e.clientX-face.getBoundingClientRect().left)*466/face.clientWidth,(e.clientY-face.getBoundingClientRect().top)*466/face.clientHeight];
+face.onpointerdown=e=>{
+ const [x,y]=pos(e);start={x,y,pet:Math.abs(x-233)<96&&Math.abs(y-248)<104};
+ face.setPointerCapture(e.pointerId);
+ if(start.pet)timer=setTimeout(()=>{hold=true;update()},420);
+};
+face.onpointermove=e=>{
+ if(!start)return;
+ const [x,y]=pos(e),dx=x-start.x,dy=y-start.y;
+ if(hold){
+  if(Math.abs(x-233)>=96||Math.abs(y-248)>=104){start=null;hold=false;update()}
+  return;
+ }
+ if(Math.max(Math.abs(dx),Math.abs(dy))>16){clearTimeout(timer);start.moved=true}
+ if(Math.abs(dx)>=55&&Math.abs(dx)>Math.abs(dy)*1.3){start=null;update()}
+ else if(Math.abs(dy)>=55&&Math.abs(dy)>Math.abs(dx)*1.3){index=(index+(dy<0?1:2))%3;start=null;update()}
+};
+face.onpointerup=face.onpointercancel=e=>{
+ clearTimeout(timer);
+ if(start&&!start.moved&&!hold&&e.type==='pointerup'){
+  if(start.pet)tap=6;
+ }
+ start=null;hold=false;update();
+};
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;update()});update();
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches)setInterval(()=>{n++;if(tap)tap--;update()},125);
+</script></html>

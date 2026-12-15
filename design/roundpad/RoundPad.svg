@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="slate" x1=".2" y1="0" x2=".6" y2="1">
+      <stop stop-color="#33485c"/><stop offset=".21" stop-color="#192e42"/>
+      <stop offset=".55" stop-color="#101d31"/><stop offset="1" stop-color="#070e20"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#bdd9e9" stop-opacity=".72"/><stop offset=".4" stop-color="#71aac5" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#44536a" stop-opacity=".49"/>
+    </linearGradient>
+    <linearGradient id="mint" x1=".20" y1=".08" x2=".76" y2=".96">
+      <stop stop-color="#affff1"/><stop offset=".22" stop-color="#57ffdb"/>
+      <stop offset=".56" stop-color="#10e7c1"/><stop offset="1" stop-color="#0aa5db"/>
+    </linearGradient>
+    <linearGradient id="snow" x1=".28" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fff"/><stop offset=".52" stop-color="#f2faff"/>
+      <stop offset="1" stop-color="#b8e9ff"/>
+    </linearGradient>
+    <radialGradient id="halo"><stop stop-color="#06cabb" stop-opacity=".24"/><stop offset="1" stop-color="#0aaec7" stop-opacity="0"/></radialGradient>
+    <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.7">
+      <feGaussianBlur stdDeviation="17"/>
+    </filter>
+    <filter id="glow" x="-.5" y="-.5" width="2" height="2">
+      <feGaussianBlur stdDeviation="23"/>
+    </filter>
+    <path id="tile" d="M512 99H381C277 99 224 111 170 161C119 209 100 265 100 380V644C100 759 119 815 170 863C224 913 277 925 381 925H643C747 925 800 913 854 863C905 815 924 759 924 644V380C924 265 905 209 854 161C800 111 747 99 643 99Z"/>
+    <path id="arc" d="M566 798A291 291 0 1 1 796 575"/>
+    <path id="pointer" d="M403 382 Q381 375 388 400 L488 704 Q499 731 519 708 L567 633 L693 765 Q711 783 731 764 L771 725 Q790 706 771 686 L639 555 L715 512 Q739 494 711 482 Z"/>
+  </defs>
+  <use href="#tile" transform="translate(0 19)" fill="#020815" opacity=".40" filter="url(#shadow)"/>
+  <use href="#tile" fill="url(#slate)" stroke="url(#edge)" stroke-width="7"/>
+  <circle cx="501" cy="505" r="397" fill="url(#halo)"/>
+  <g fill="none" stroke-linecap="round">
+    <use href="#arc" stroke="#00e8db" stroke-width="78" filter="url(#glow)" opacity=".32"/>
+    <use href="#arc" stroke="url(#mint)" stroke-width="72"/>
+  </g>
+  <use href="#pointer" transform="translate(5 14)" fill="#030814" filter="url(#shadow)" opacity=".77"/>
+  <use href="#pointer" fill="url(#snow)" stroke="#fff" stroke-width="7" stroke-linejoin="round"/>
+</svg>

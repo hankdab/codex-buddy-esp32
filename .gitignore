@@ -1,0 +1,30 @@
+# Device bindings, local data, private originals and release files
+.cache/
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+backups/
+private/
+**/private/
+*.zip
+*.mp4
+my-buddy.bin
+**/pet.png
+# Generated build products
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+*.app/
+*.log
+node_modules/
+build/
+managed_components/
+sdkconfig.old
+output/codex/publish/
+output/codex/preview.html
+output/codex/*.bin
+output/codex/RoundPad.png
+output/codex/RoundPad-1024.png

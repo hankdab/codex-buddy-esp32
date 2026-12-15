@@ -1,0 +1,65 @@
+# Codex Buddy
+
+在微雪 **ESP32-S3-Touch-AMOLED-1.75C** 上养一只会报进度的桌宠。按住它说出下一步，松手发给 Mac 上的 Codex。两根手指静按一下，圆屏还能当触控板。
+
+[下载 v0.9.0](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.0) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
+
+![Codex Buddy 在雪景里显示桌宠、项目与进度](docs/cover.png)
+
+## 上手前要准备什么
+
+- 微雪 ESP32-S3-Touch-AMOLED-1.75C，32 MB Flash，USB-C 数据线。直接使用板载触摸屏、话筒和扬声器。
+- 一台保持唤醒并开启蓝牙的 Mac，已安装并登录 Codex CLI。建议 macOS 26 或更新版本，准备 Xcode 26 或更新工具链、Python 3.11+ 和简体中文听写资源。
+- Codex 运行在 Mac 上。开发板通过蓝牙同步任务、传送录音和触控手势。日常使用无需安装浏览器扩展。
+
+| 下载 | 用途 |
+| --- | --- |
+| [完整固件 BIN](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/CodexBuddy-0.9.0-1.75C-full.bin) | 仅适用于上述型号，包含引导程序、分区表和应用 |
+| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/CodexBuddy-Mac-0.9.0.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
+| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
+| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/SHA256SUMS.txt) | 核对下载文件 |
+
+### 第一次连接
+
+1. **先备份开发板上的程序和数据。** 将上面的完整合并 BIN 从地址 `0x0` 写入。它会覆盖原程序和分区表。自行编译得到的单独应用 `roundos.bin` 对应 `0x200000`，请勿混用。
+2. 解压 Mac 助手，阅读脚本后在解压目录运行 `zsh 准备环境.command`。终端提示配对时，核对并输入圆屏上的四位数。
+3. 保持终端窗口打开。之后可运行 `zsh "启动 Codex 圆屏.command"`。上下滑动选项目，先试一句“请只回复连接成功”。停止时按 Control+C。
+
+**语音会直接发送。** Mac 在本地转写录音，文字进入所选项目的独立 Codex 语音会话，可能使用账户额度、执行命令或改动项目文件。发出前先核对项目名，需要审批时请在 Mac 确认。终端可能显示转写和回答。
+
+## 圆屏怎么读
+
+![工作、录音、完成三个界面示例](output/codex/preview.png)
+
+- 外圈和左侧百分比显示剩余额度。若有多个有效额度窗口，显示剩余比例更低的一个。右侧为开发板电量。
+- “开发板 1/46”表示当前项目叫“开发板”，在本次读取的 46 个项目中排第 1。项目数随 Mac 上的工作区而变化。
+- 下方显示当前阶段和用时，有明确步骤时显示已完成步数。任务成功结束可播放提示音，静音和音量在设备设置中调整。
+
+| 手势 | 操作 |
+| --- | --- |
+| 轻点桌宠 | 播放跳跃动画 |
+| 长按桌宠 | 红色声波出现后说话，松开发送，滑出范围取消 |
+| 上滑或下滑 | 查看下一个或上一个项目，原任务继续运行 |
+| 双指分开静按约 0.7 秒后松开 | 进入或退出触控板 |
+| 触控板中单指滑动、轻点、双指滑动 | 移动光标、左键点击、滚动 |
+| 点底部横条 | 返回原主屏，进入设置调节声音、亮度等 |
+
+触控板需要为本机编译的 RoundPad 授予辅助功能权限。用[本地鼠标测试页](output/codex/鼠标测试.html)在空白区域试一下。首次安装和授权细节见[使用说明](docs/USAGE.md)。
+
+## 换个形象，看看天气
+
+示例桌宠叫小补丁。准备自己的 **1536 × 1872 透明 PNG 图集**，按 8 列 × 9 行排好动作。用[换装工具](tools/custom-pet)将其中 41 帧写进新版固件，再刷入圆屏。工具只接受本项目发布的原版 v0.9.0 完整 BIN。[查看图集布局和命令](docs/USAGE.md)
+
+![晴、多云、雨、雪和大风的背景变化](docs/weather.gif)
+
+天气跟随 Mac「天气」位置列表的第一项。助手只把场景编号发给圆屏，默认约五分钟刷新。保持位置列表可见并选中第一项有助于读取当前风速。读取不到时回到黑底。触控板模式会隐藏天气动画。
+
+天气读取需要启动助手的应用具有辅助功能权限。要关闭天气，可使用 `ROUNDOS_WEATHER=0 zsh "启动 Codex 圆屏.command"`。
+
+## 开发与验证
+
+[ESP-IDF 固件](firmware/roundos) · [Mac 助手](buddy) · [界面和天气动画](design/buddy) · [测试](tests) · [构建说明](docs/BUILD.md)
+
+已在 1.75C 上验证应用写入、蓝牙任务与额度同步、五种天气模式回读及 Mac 默认天气联动。公开版源码已重新编译，桌面测试包含语音编解码、手势、天气与异常数据。预览图和视频使用示例数据。换装固件已验证镜像校验和与摘要，未逐个刷机验证用户图集。全新空板安装、实际收音和提示音听感仍需在使用环境中核对。
+
+社区项目，第三方组件声明见 [licenses](licenses)。设计思路参考 [Claude Desktop Buddy](https://github.com/vthinkxie/claude-desktop-buddy-esp32)、[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) 与 [Codex Island](https://github.com/WildBeast114514/codex-island-waveshare)。

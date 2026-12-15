@@ -1,0 +1,57 @@
+# 从源码构建 Codex Buddy
+
+[返回首页](../README.md) · [安装和更换形象](USAGE.md)
+
+克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.0](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.0) 的合并镜像和助手。
+
+## 固件
+
+目标为 ESP32-S3，固件使用 ESP-IDF 5.5.5、LVGL 9.5.0 和微雪 1.75C BSP 3.0.0。先安装 ESP-IDF 并在当前终端载入对应环境。首次构建需获取依赖，版本记录在 `firmware/roundos/dependencies.lock`。编译所需的字形、天气时间表和桌宠图像已经包含在源码中。
+
+```sh
+sh tools/build_firmware.sh
+```
+
+通过 USB-C 连接开发板后，确认已备份数据，核对串口和板型。将下面的串口占位符换成实际设备。此命令会写入引导、分区表和应用。
+
+```sh
+idf.py -C firmware/roundos -p /dev/cu.usbmodemXXXX flash
+```
+
+构建输出的写入地址见 `firmware/roundos/build/flash_args`。从 0x0 开始的发布用合并 BIN 和 0x200000 的应用 BIN 不能互换。按本版配置合并时可以在 ESP-IDF 环境中执行以下命令。
+
+```sh
+cd firmware/roundos/build
+python -m esptool --chip esp32s3 merge-bin -o CodexBuddy-full.bin \
+  --flash-mode dio --flash-freq 80m --flash-size 32MB \
+  0x0 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x200000 roundos.bin
+```
+
+## Mac 助手与测试
+
+从仓库运行 `zsh 准备环境.command` 会准备虚拟环境、编译本机辅助程序并尝试连接开发板。已运行其他目录下的助手时请先从原窗口退出。每个副本的配对记录都放在自己的 `.cache` 目录里。不要上传该目录或其他本地数据。
+
+只想跑测试时，在普通终端使用下面的命令。前端预览需要 Node.js 22.15+ 和 npm，原生测试需要 Clang。测试不会向真实项目提交语音任务。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r buddy/requirements.txt
+npm ci --prefix design/buddy
+sh tools/test_offline.sh
+```
+
+如需运行语音编解码回环测试，先在有 Tingting 声音和 FFmpeg 的 Mac 上执行 `sh tools/buddy_fixture.sh`。缺少样例时该项跳过。已加载 ESP-IDF 环境后可额外运行 `sh tools/test_native_receiver.sh`。
+
+## 本地预览和资源
+
+```sh
+npm ci --prefix design/buddy
+npm run build --prefix design/buddy
+open output/codex/preview.html
+```
+
+默认预览读取固件内的 RGB565 与透明度图层，无需私人原始图集。可用上、下滑动和长按测试交互。页面不会访问话筒、控制鼠标或发送真实指令。
+
+如果正在制作自己的固件，请把合规的 8 × 9 PNG 图集放在 `design/buddy/private/hab.png`，然后执行 `npm run build:custom --prefix design/buddy`。这会重新生成动画、天气和图像描述文件，需再次编译并检查 8 MiB 应用分区是否足够。预览字体和字形因系统而异。只想更换 v0.9.0 的动画时，可按[使用说明](USAGE.md)使用免编译换装工具。
+
+图标资源使用 `node design/roundpad/build.cjs` 和 `node tools/build_board_images.cjs` 生成。重新编译或签名 RoundPad 后，Mac 可能要求重新授权。

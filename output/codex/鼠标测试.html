@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoundPad · 触控板测试</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080e18;color:#f7faff;min-height:100svh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
+main{width:min(580px,92vw);text-align:center;padding:24px 0}
+header{display:flex;align-items:center;justify-content:center;gap:10px}
+h1{font-size:26px;letter-spacing:-.6px;font-weight:610}
+p{color:#a8b7cd;line-height:1.65;font-size:15px;margin:10px 0 24px}
+#pad{position:relative;overflow:hidden;cursor:crosshair;background:radial-gradient(circle,#274451 1.5px,transparent 1.8px) center/22px 22px,#0c1b25;border:1px solid #2d5261;border-radius:36px;min-height:240px;height:39vh;display:grid;place-items:center;user-select:none;touch-action:none}
+#spot{width:20px;height:20px;border-radius:50%;background:#43f7d0;position:absolute;left:50%;top:50%;box-shadow:0 0 28px #26eeb688;transform:translate(-50%,-50%);pointer-events:none}
+#marker{width:66px;height:66px;border-radius:50%;border:2px solid #50e3c990;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none}
+#slide{position:absolute;top:0;left:0;height:4px;width:50%;background:#46edcb;transition:width 70ms}
+output{display:grid;grid-template-columns:repeat(4,1fr);margin:22px auto;gap:10px;color:#a3afc0;font-size:14px}
+b{display:block;font-size:22px;color:white;font-variant-numeric:tabular-nums;line-height:1.7}
+.done,.done b{color:#60f4d1}
+small{font-size:13px;color:#8294a9}
+</style>
+<main><header><img src="RoundPad.png" alt="" width="56" height="56"><h1>RoundPad</h1></header>
+<p>双指长按进入触控板，松手后把光标移到下方区域。<br>依次试试轻点、双击和双指滚动。</p>
+<div id="pad"><div id="slide"></div><div id="marker"></div><div id="spot"></div></div>
+<output><span>移动<b>0</b></span><span>点击<b>0</b></span><span>双击<b>0</b></span><span>滚动<b>0</b></span></output>
+<small>只在本页计数，刷新清零。测试时请停用其他鼠标或触控板。</small></main>
+<script>
+const pad=document.querySelector('#pad'),spot=document.querySelector('#spot'),slide=document.querySelector('#slide');
+const counters=document.querySelectorAll('output b');let level=50;
+function bump(i){counters[i].textContent=String(Number(counters[i].textContent)+1);counters[i].parentElement.className='done'}
+pad.onpointermove=e=>{bump(0);const r=pad.getBoundingClientRect();spot.style.left=e.clientX-r.left+'px';spot.style.top=e.clientY-r.top+'px'};
+pad.onclick=()=>bump(1);
+pad.ondblclick=()=>bump(2);
+pad.addEventListener('wheel',e=>{e.preventDefault();bump(3);level=Math.max(8,Math.min(92,level+(e.deltaY||e.deltaX)/8));slide.style.width=level+'%'},{passive:false});
+</script></html>
