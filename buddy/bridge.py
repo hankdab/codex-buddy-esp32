@@ -1,4 +1,4 @@
-"""RoundOS 0.9.0 · one Mac, one bonded BLE device, one selected workspace."""
+"""Codex Buddy 0.9.1 · one Mac, one bonded BLE device, one selected workspace."""
 import argparse
 import asyncio
 import contextlib
@@ -6,21 +6,87 @@ import fcntl
 import json
 import os
 import struct
+import tempfile
 import time
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
 from pad_link import Pad
 import weather
-from codex_link import Desktop, Server, Voice, clean
+from codex_link import Desktop, Server, TargetUnavailable, Voice, clean
 from wire import (Panel, Recording, SCREEN, SERVICE, VOICE, NAVIGATION,
-                  WORK, WAIT, DONE, SENT, ASR, ERROR, limits)
+                  IDLE, WORK, WAIT, DONE, SENT, ASR, ERROR, limits)
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / '.cache'
 SPEECH = CACHE / 'buddy-speech'
 PAIR = CACHE / 'buddy-device'
+TARGET = CACHE / 'voice-target.json'
+
+
+def thread_id(value):
+    return str(uuid.UUID(value))
+
+
+def save_target(workspace,thread):
+    bindings=load_bindings()[1] if TARGET.exists() else {}
+    bindings[workspace]=thread_id(thread)
+    with tempfile.NamedTemporaryFile(mode='w',dir=CACHE,delete=False) as file:
+        try:
+            json.dump({'workspace':str(workspace),'thread':bindings[workspace],
+                       'projects':{str(p):t for p,t in bindings.items()}},file)
+            file.flush()
+            os.replace(file.name,TARGET)
+        finally:
+            Path(file.name).unlink(missing_ok=True)
+
+
+def load_bindings():
+    try:
+        record=json.loads(TARGET.read_text())
+        workspace=Path(record['workspace'])
+        pins={Path(p):thread_id(t) for p,t in record.get('projects',{}).items()}
+        pins[workspace]=thread_id(record['thread'])
+        if not all(p.is_absolute() for p in pins):raise ValueError
+        return workspace,pins
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        raise ValueError('语音绑定无效。请先用 --forget 清除，再重新绑定。') from None
+
+
+async def bind_current():
+    try:thread=thread_id(os.environ.get('CODEX_THREAD_ID',''))
+    except ValueError:
+        raise SystemExit('请在要接收语音的 Codex 对话里让 Codex 运行此脚本。')
+    server=Server(lambda *_:None)
+    try:
+        await server.start()
+        page=await server.call('thread/list',{'currentAccountOnly':True,'archived':False,
+            'includedThreadIds':[thread],'useStateDbOnly':True,'sourceKinds':['vscode','cli']})
+        item=next((t for t in page['data'] if t['id']==thread),None)
+        if not item or not item.get('cwd'):raise TargetUnavailable
+        workspace=Path(item['cwd']).resolve()
+        if not workspace.is_dir() or workspace in (Path('/'),Path.home()):raise TargetUnavailable
+        if not await Desktop(workspace).candidates(server,thread):raise TargetUnavailable
+        await server.call('thread/queue/list',{'threadId':thread,'limit':1})
+        save_target(workspace,thread)
+        print('已绑定',workspace.name,'·',clean(item.get('name') or '当前对话')[:60])
+    except TargetUnavailable:
+        raise SystemExit('当前对话不属于可用的本地项目。请在目标项目的主对话里重试。')
+    except (RuntimeError,ConnectionError,TimeoutError):
+        raise SystemExit('无法验证对话队列，请检查 Codex CLI 版本和登录状态。')
+    finally:await server.close()
+
+
+async def list_threads(workspace):
+    server=Server(lambda *_:None)
+    try:
+        await server.start()
+        matches=await Desktop(workspace).candidates(server)
+        for thread,_,title in matches:print(thread,title or '未命名')
+        if not matches:print('请先在这个项目里创建并打开一条 Codex 对话。')
+    finally:await server.close()
 
 
 async def transcribe(pcm):
@@ -62,7 +128,7 @@ async def pair():
 
 
 class Buddy:
-    def __init__(self, workspace, thread=None, test=False):
+    def __init__(self, workspace, thread=None, test=False, separate=False, bindings=None):
         self.test = test
         self.server = Server(self.event)
         self.desktop = Desktop(workspace,thread)
@@ -78,7 +144,12 @@ class Buddy:
         self.project_refresh=asyncio.Event()
         self.switching=False
         self.last_seq=None
-        self.pinned=thread
+        self.separate=separate
+        self.bindings=dict(bindings or {})
+        if thread:self.bindings[workspace]=thread
+        self.binding_version=self.target_version()
+        self.binding_error=False
+        self.record_target=None
         self.quota = (-1,0)
         self.refresh = asyncio.Event()
         self.overlay = None
@@ -119,8 +190,12 @@ class Buddy:
             state=v.panel
         else:
             state=self.desktop.current()
+        available=not self.binding_error and (self.separate or bool(self.desktop.voice_target))
+        if not available and self.overlay is None and not self.test and state.phase==IDLE:
+            need_pin=self.binding_error or self.desktop.ambiguous or self.desktop.pinned
+            state=Panel(detail='请在 Mac 绑定对话' if need_pin else '请在 Mac 打开对话')
         return replace(state,quota=self.quota[0],minutes=self.quota[1],
-                       ready=self.ready and not self.busy and not self.test)
+                       ready=self.ready and available and not self.busy and not self.test)
 
     def changed(self):
         if not self.link:return
@@ -130,7 +205,7 @@ class Buddy:
             self.outbox.put_nowait((0,panel))
 
     async def load_projects(self):
-        if self.pinned or self.test:return
+        if self.test:return
         try:
             cursor=None
             while len(self.projects)<255:
@@ -168,26 +243,68 @@ class Buddy:
         return bytes([80,seq,self.index+1])+label.encode('utf8')
 
     def switch(self,seq,direction):
-        if seq==self.last_seq or self.busy or self.switching:
+        if seq==self.last_seq or self.busy or self.switching or self.rec.stream is not None:
             self.outbox.put_nowait((-1,self.project_packet(seq)))
             return
         self.last_seq=seq
-        count=len(self.projects)
-        self.index=(self.index+direction)%count
+        self.activate((self.index+direction)%len(self.projects),seq)
+
+    def activate(self,index,seq=0):
+        self.index=index
         name,workspace,project_id=self.projects[self.index]
         if self.index not in self.sessions:
             v=Voice(workspace,self.changed)
             v.project_id=project_id
-            self.sessions[self.index]=(Desktop(workspace),v)
+            self.sessions[self.index]=(Desktop(workspace,self.bindings.get(workspace)),v)
         self.desktop,self.voice=self.sessions[self.index]
-        self.switching=True
+        self.desktop.reset()
+        self.switching=self.link is not None
         self.overlay=None
         self.rec.clear()
         self.last_state=None
         self.changed()
-        self.outbox.put_nowait((-1,self.project_packet(seq)))
+        if self.link:self.outbox.put_nowait((-1,self.project_packet(seq)))
         self.project_refresh.set()
         print('当前项目',self.index+1,name)
+
+    @staticmethod
+    def target_version():
+        try:
+            stat=TARGET.stat()
+            return stat.st_ino,stat.st_mtime_ns
+        except FileNotFoundError:return None
+
+    def check_binding(self):
+        if self.busy or self.rec.stream is not None or self.switching or self.test or self.separate:return
+        try:
+            version=self.target_version()
+            if version==self.binding_version and not self.binding_error:return
+            workspace,pins=load_bindings() if version else (self.desktop.workspace,{})
+        except (OSError,ValueError) as exc:
+            if not self.binding_error:
+                print('读取绑定失败，暂停语音。',exc)
+                self.binding_error=True
+                self.error('请在 Mac 核对')
+            return
+        self.binding_error=False
+        self.bindings=pins
+        self.binding_version=version
+        for d,_ in self.sessions.values():
+            d.pinned=pins.get(d.workspace)
+            d.reset()
+        index=next((i for i,(_,p,_) in enumerate(self.projects) if p==workspace),None)
+        if index is None:
+            if len(self.projects)>=255:
+                print('项目数已达上限，请重新启动以切换到新绑定。')
+                index=self.index
+            else:
+                index=len(self.projects)
+                self.projects.append((workspace.name,workspace,None))
+        if index!=self.index:
+            self.activate(index)
+        else:
+            self.project_refresh.set()
+            self.changed()
 
     async def quota_loop(self):
         while True:
@@ -209,26 +326,29 @@ class Buddy:
             try:
                 self.project_refresh.clear()
                 desk=self.desktop
-                await desk.select(self.server,self.voice.thread)
+                if not self.busy and self.rec.stream is None:
+                    await desk.select(self.server,self.voice.thread)
                 if desk is self.desktop:
                     desk.poll()
                     self.changed()
             except (RuntimeError,ConnectionError,TimeoutError,OSError):
+                desk.reset()
                 print('桌面状态暂时不可用，将重试。')
+                self.changed()
             with contextlib.suppress(TimeoutError):await asyncio.wait_for(self.project_refresh.wait(),12)
 
     async def heartbeat(self):
         last=0
         prior=None
         while True:
+            self.check_binding()
             if self.link and self.pad_available and prior!=(self.link,self.pad.state):
                 self.outbox.put_nowait((-2,bytes([77,self.pad.state])))
                 prior=(self.link,self.pad.state)
             if not self.test:
                 try:self.desktop.poll()
                 except OSError:
-                    self.desktop.path=None
-                    self.desktop.panel=Panel(detail='等待桌面任务')
+                    self.desktop.reset()
             if self.rec.stream is not None and time.monotonic()-self.rec.last>4:
                 self.rec.clear()
             if not self.busy and self.overlay and time.monotonic()>self.error_until:
@@ -298,15 +418,16 @@ class Buddy:
         if len(data)==3 and data[0]==80 and data[2] in (0,1):
             self.switch(data[1],1 if data[2] else -1)
             return
-        if self.busy or not self.ready or self.test:return
+        if self.busy or not self.ready or self.test or self.binding_error:return
         if len(data)<7:return
         key=struct.unpack_from('<I',data,1)[0]
         # The high bits identify other destinations on older builds. Never
         # reinterpret those voice packets as instructions to a Codex project.
         if key>>30 or self.bad==key:return
-        if data[0]==69 and self.rec.stream!=key and key in self.rec.seen:return
+        if key in self.rec.seen:return
         if data[0]==65 and data[5:7]==b'\0\0':
             self.overlay=None
+            self.record_target=self.desktop.voice_target
         try: result=self.rec.feed(data)
         except ValueError:
             print("语音校验未通过，未提交")
@@ -315,9 +436,9 @@ class Buddy:
             return
         if result is not None:
             self.busy=True
-            self.spawn(self.submit(client,*result))
+            self.spawn(self.submit(client,*result,self.record_target))
 
-    async def submit(self,link,key,samples):
+    async def submit(self,link,key,samples,target):
         try:
             if key>>30:return
             await self.write(link,b'K'+struct.pack('<I',key))
@@ -329,13 +450,22 @@ class Buddy:
                 self.error('没听清，请重试')
                 return
             if self.link is not link or not link.is_connected: return
-            print('识别结果  '+text)
+            print('本地转写成功',len(text),'个字符')
             self.overlay=None
             if self.voice.panel.phase not in (WORK,WAIT):
                 self.overlay=Panel(phase=SENT,detail='提交到 Codex')
                 self.changed()
-            await self.voice.send(self.server,text)
+            if self.separate:
+                await self.voice.send(self.server,text)
+            else:
+                await self.desktop.enqueue(self.server,target,text,
+                    lambda:self.link is link and link.is_connected)
+                self.project_refresh.set()
             self.overlay=None
+        except TargetUnavailable:
+            print('目标对话不可用或设备已断开，未发送。请核对项目和对话。')
+            self.error('请在 Mac 核对')
+            self.project_refresh.set()
         except Exception as exc:
             print('提交异常，未自动重试',type(exc).__name__)
             self.error('请在 Mac 核对')
@@ -397,17 +527,26 @@ class Buddy:
                 for task in jobs:task.cancel()
                 await asyncio.gather(*jobs,return_exceptions=True)
 
-    async def run(self):
-        if not PAIR.exists():await pair()
+    async def run(self,remember=False):
         self.speech_ok=False
         if SPEECH.exists():
             check=await asyncio.create_subprocess_exec(str(SPEECH),'--check',stdout=-3)
             self.speech_ok=await check.wait()==0
         if not self.speech_ok:print('请安装 Mac 简体中文语音资源。仅启用状态同步。')
         try:
-            if not self.test:
-                self.spawn(self.pad.run())
             await self.server.start()
+            if self.desktop.pinned:
+                await self.desktop.select(self.server)
+                if not self.desktop.thread:
+                    raise SystemExit('指定对话不属于此项目或当前账号，或已归档。未改用其他对话。')
+                try:await self.server.call('thread/queue/list',{'threadId':self.desktop.thread,'limit':1})
+                except (RuntimeError,TimeoutError,ConnectionError):
+                    raise SystemExit('无法访问对话队列，请检查 Codex CLI 版本和登录状态。')
+                if remember:
+                    save_target(self.desktop.workspace,self.desktop.thread)
+                    self.binding_version=self.target_version()
+            if not PAIR.exists():await pair()
+            if not self.test:self.spawn(self.pad.run())
             self.spawn(self.quota_loop())
             await self.load_projects()
             self.spawn(self.heartbeat())
@@ -442,24 +581,50 @@ class Buddy:
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--workspace',type=Path,default=ROOT)
-    parser.add_argument('--thread',help='指定要显示的桌面对话，语音始终使用独立对话')
-    parser.add_argument('--pair',action='store_true')
-    parser.add_argument('--test',action='store_true',help='使用合成语音执行临时只读任务')
+    parser.add_argument('--workspace',type=Path,help='起始项目目录')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--thread',type=thread_id,help='将起始项目的进度和语音固定到这条 Codex 对话')
+    mode.add_argument('--bind-current',action='store_true',help='记住发起此命令的 Codex 对话，运行中的助手会自动切换')
+    mode.add_argument('--separate',action='store_true',help='使用独立语音会话，忽略本地绑定')
+    mode.add_argument('--forget',action='store_true',help='清除本地语音绑定后退出')
+    mode.add_argument('--list-threads',action='store_true',help='列出项目最近的对话 ID 和标题后退出')
+    mode.add_argument('--pair',action='store_true')
+    mode.add_argument('--test',action='store_true',help='使用合成语音执行临时只读任务')
+    parser.add_argument('--remember',action='store_true',help='记住本次 --thread 和项目目录')
     args=parser.parse_args()
-    workspace=args.workspace.resolve(strict=True)
-    if not workspace.is_dir():parser.error('请输入项目目录')
+    if args.remember and not args.thread:parser.error('--remember 需与 --thread 一起使用')
     CACHE.mkdir(exist_ok=True)
+    if args.bind_current:
+        asyncio.run(bind_current())
+        return
+    if args.forget:
+        TARGET.unlink(missing_ok=True)
+        print('已清除本地语音绑定。')
+        return
+    bindings={}
+    if not (args.separate or args.test or args.pair) and TARGET.exists():
+        saved,bindings=load_bindings()
+        if not args.thread and not args.workspace:args.workspace=saved
+    workspace=(args.workspace or ROOT).expanduser().resolve()
+    if not args.thread:args.thread=bindings.get(workspace)
+    if not workspace.is_dir():parser.error('请输入有效的项目目录')
+    if args.list_threads:
+        asyncio.run(list_threads(workspace))
+        return
     with (CACHE/'buddy.lock').open('a+') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit('助手已在运行，请先退出原窗口。')
         lock.truncate(0)
         lock.write(str(os.getpid()))
         lock.flush()
-        print('项目',workspace,'\n语音在独立的 Codex 对话里执行。按 Control+C 停止。')
+        print('项目',workspace,'按 Control+C 停止。')
         if args.pair:asyncio.run(pair())
-        else:asyncio.run(Buddy(workspace,args.thread,args.test).run())
+        else:
+            if not args.test:
+                print('独立语音模式' if args.separate else '语音进入所跟随的 Codex 对话队列。请在 Mac 保持对话打开。')
+            asyncio.run(Buddy(workspace,args.thread,args.test,args.separate,bindings).run(args.remember))
 
 if __name__=='__main__':
     try:main()
     except KeyboardInterrupt:print('助手已退出。')
+    except ValueError as error:raise SystemExit(str(error))

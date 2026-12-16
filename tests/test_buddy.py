@@ -1,10 +1,12 @@
 import asyncio
 import json
+import os
 import struct
 import sys
 import tempfile
 import time
 import unittest
+import uuid
 import zlib
 from array import array
 from pathlib import Path
@@ -12,8 +14,8 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'buddy'))
 from wire import *
-from bridge import Buddy,transcribe
-from codex_link import Desktop,Server,Voice
+from bridge import Buddy,transcribe,save_target,load_bindings,bind_current
+from codex_link import Desktop,Server,Voice,TargetUnavailable
 from diagnostic import loopback
 
 class WireTests(unittest.TestCase):
@@ -121,21 +123,68 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         buddy.link=AsyncMock()
         buddy.link.is_connected=True
         buddy.voice.send=AsyncMock()
+        buddy.desktop.enqueue=AsyncMock()
         with patch('bridge.transcribe',return_value='测试'):
-            await buddy.submit(buddy.link,4,array('h',[1])*16000)
-            await buddy.submit(buddy.link,0x40000004,array('h',[1])*16000)
-            await buddy.submit(buddy.link,0x80000004,array('h',[1])*16000)
-        self.assertEqual(buddy.voice.send.await_count,1)
-        buddy.voice.send.assert_awaited_once_with(buddy.server,'测试')
+            for key in (4,0x40000004,0x80000004):
+                await buddy.submit(buddy.link,key,array('h',[1])*16000,'chat')
+        buddy.voice.send.assert_not_awaited()
+        buddy.desktop.enqueue.assert_awaited_once()
+        self.assertEqual(buddy.desktop.enqueue.await_args.args[:3],(buddy.server,'chat','测试'))
         self.assertEqual(buddy.link.write_gatt_char.await_count,1)
 
-    async def test_switch(self):
+    async def test_recording_destination_and_duplicate(self):
         b=Buddy(Path.cwd())
+        b.link=AsyncMock()
+        b.link.is_connected=True
+        b.ready=True
+        b.desktop.thread='first'
+        b.projects.append(('Another',Path('/tmp'),'id'))
+        b.desktop.enqueue=AsyncMock()
+        frame=lambda seq:struct.pack('<cIH',b'A',77,seq)+bytes(163)
+        b.receive(b.link,frame(0))
+        b.switch(1,1)
+        self.assertEqual(b.index,0)
+        b.desktop.thread='newer'
+        for i in range(1,20):b.receive(b.link,frame(i))
+        end=struct.pack('<cIHI',b'E',77,20,zlib.crc32(bytes(20*163)))
+        with patch('bridge.transcribe',return_value='测试'):
+            b.receive(b.link,end)
+            await asyncio.gather(*b.pending)
+            b.receive(b.link,end)
+        b.desktop.enqueue.assert_awaited_once()
+        self.assertEqual(b.desktop.enqueue.await_args.args[1],'first')
+
+    async def test_separate_opt_in(self):
+        b=Buddy(Path.cwd(),separate=True)
+        b.link=AsyncMock()
+        b.link.is_connected=True
+        b.voice.send=AsyncMock()
+        b.desktop.enqueue=AsyncMock()
+        with patch('bridge.transcribe',return_value='测试'):
+            await b.submit(b.link,1,array('h',[1])*16000,None)
+        b.desktop.enqueue.assert_not_awaited()
+        b.voice.send.assert_awaited_once_with(b.server,'测试')
+
+    async def test_timeout_no_fallback(self):
+        b=Buddy(Path.cwd())
+        b.link=AsyncMock()
+        b.link.is_connected=True
+        b.voice.send=AsyncMock()
+        b.desktop.enqueue=AsyncMock(side_effect=TimeoutError)
+        with patch('bridge.transcribe',return_value='测试'):
+            await b.submit(b.link,1,array('h',[1])*16000,'chat')
+        b.desktop.enqueue.assert_awaited_once()
+        b.voice.send.assert_not_awaited()
+        self.assertEqual(b.panel().phase,ERROR)
+
+    async def test_switch(self):
+        b=Buddy(Path.cwd(),thread='fixed')
         b.projects.append(('这是另一个项目的长名称',Path('/tmp'),'project-id'))
         b.link=AsyncMock()
         old=b.voice
         b.receive(b.link,bytes([80,1,1]))
         self.assertEqual(b.index,1)
+        self.assertIsNone(b.desktop.pinned)
         self.assertIsNot(b.voice,old)
         self.assertEqual(b.voice.project_id,'project-id')
         self.assertLessEqual(len(b.project_packet(1)[3:]),79)
@@ -150,5 +199,172 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         b.receive(b.link,bytes([80,3,0]))
         self.assertEqual(b.index,0)
         self.assertIs(b.voice,old)
+        self.assertEqual(b.desktop.pinned,'fixed')
+
+
+class RoutingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve()
+        (self.root/'sessions').mkdir()
+        self.enterContext(patch.dict(os.environ,CODEX_HOME=str(self.root)))
+        self.server=AsyncMock()
+        self.item=self.chat()
+        self.thread=self.item['id']
+        self.desk=Desktop(self.root,self.thread)
+
+    def chat(self):
+        key=str(uuid.uuid4())
+        path=self.root/'sessions'/f'rollout-{key}.jsonl'
+        path.touch()
+        return dict(id=key,path=str(path),source='vscode',cwd=str(self.root))
+
+    def test_local_binding(self):
+        path=self.root/'voice-target.json'
+        with patch('bridge.CACHE',self.root),patch('bridge.TARGET',path):
+            path.write_text(json.dumps({'workspace':str(self.root),'thread':self.thread}))
+            self.assertEqual(load_bindings(),(self.root,{self.root:self.thread}))
+            other=self.root/'other'
+            second=str(uuid.uuid4())
+            save_target(other,second)
+            self.assertEqual(load_bindings(),(other,{self.root:self.thread,other:second}))
+            self.assertFalse(path.stat().st_mode & 0o077)
+            path.write_text('{}')
+            with self.assertRaises(ValueError):load_bindings()
+
+    async def test_bind_from_chat_without_sending(self):
+        self.enterContext(patch('bridge.CACHE',self.root))
+        self.enterContext(patch('bridge.TARGET',self.root/'voice-target.json'))
+        self.enterContext(patch('bridge.Server',return_value=self.server))
+        self.enterContext(patch.dict(os.environ,CODEX_THREAD_ID=self.thread))
+        self.server.call.return_value={'data':[self.item]}
+        await bind_current()
+        self.assertEqual(load_bindings(),(self.root,{self.root:self.thread}))
+        self.assertEqual([call.args[0] for call in self.server.call.await_args_list],
+                         ['thread/list','thread/list','thread/queue/list'])
+        self.server.call.return_value={'data':[self.chat()]}
+        with self.assertRaises(SystemExit):await bind_current()
+        self.assertEqual(load_bindings(),(self.root,{self.root:self.thread}))
+        with patch.dict(os.environ,CODEX_THREAD_ID=''):
+            with self.assertRaises(SystemExit):await bind_current()
+
+    async def test_bad_binding_blocks_until_repaired(self):
+        path=self.root/'voice-target.json'
+        with patch('bridge.CACHE',self.root),patch('bridge.TARGET',path):
+            b=Buddy(self.root)
+            b.ready=True
+            b.desktop.thread=self.thread
+            path.write_text('broken')
+            b.check_binding()
+            self.assertFalse(b.panel().ready)
+            self.assertTrue(b.binding_error)
+            path.write_text(json.dumps({'workspace':str(self.root),'thread':self.thread}))
+            b.check_binding()
+            self.assertFalse(b.binding_error)
+            self.assertEqual(b.desktop.pinned,self.thread)
+
+    async def test_more_chats_on_next_page(self):
+        d=Desktop(self.root)
+        self.server.call.side_effect=[{'data':[self.item],'nextCursor':'more'},{'data':[self.chat()]}]
+        await d.select(self.server)
+        self.assertIsNone(d.voice_target)
+        self.assertTrue(d.ambiguous)
+        self.assertEqual(self.server.call.await_args.args[1]['cursor'],'more')
+
+    async def test_live_binding_waits_for_recording(self):
+        self.enterContext(patch('bridge.CACHE',self.root))
+        self.enterContext(patch('bridge.TARGET',self.root/'voice-target.json'))
+        b=Buddy(self.root)
+        b.link=AsyncMock()
+        b.ready=True
+        save_target(self.root,self.thread)
+        b.check_binding()
+        self.assertEqual(b.desktop.pinned,self.thread)
+        second=str(uuid.uuid4())
+        other=self.root/'other'
+        b.rec.stream=123
+        save_target(other,second)
+        b.check_binding()
+        self.assertEqual(b.desktop.workspace,self.root)
+        b.rec.clear()
+        b.busy=True
+        b.check_binding()
+        self.assertEqual(b.desktop.workspace,self.root)
+        b.busy=False
+        b.check_binding()
+        self.assertEqual(b.desktop.workspace,other)
+        self.assertEqual(b.desktop.pinned,second)
+        self.assertFalse(b.panel().ready)
+        self.assertTrue(b.project_refresh.is_set())
+        b.switching=False
+        b.switch(1,-1)
+        self.assertEqual(b.desktop.pinned,self.thread)
+
+    async def test_multiple_chats_require_binding_and_recheck(self):
+        b=Buddy(self.root)
+        b.ready=True
+        self.server.call.return_value={'data':[self.item]}
+        await b.desktop.select(self.server)
+        self.assertTrue(b.panel().ready)
+        self.assertEqual(b.desktop.voice_target,self.thread)
+        self.server.call.return_value={'data':[self.item,self.chat()]}
+        with self.assertRaises(TargetUnavailable):
+            await b.desktop.enqueue(self.server,self.thread,'test',lambda:True)
+        await b.desktop.select(self.server)
+        self.assertFalse(b.panel().ready)
+        self.assertIsNone(b.desktop.voice_target)
+        self.assertIn('绑定',b.panel().detail)
+        self.assertTrue(all(c.args[0]=='thread/list' for c in self.server.call.await_args_list))
+
+    async def test_missing_pin_clears_stale_target(self):
+        other=self.chat()
+        self.server.call.return_value={'data':[other,self.item]}
+        await self.desk.select(self.server)
+        self.assertEqual(self.desk.thread,self.thread)
+        self.server.call.return_value={'data':[other]}
+        await self.desk.select(self.server)
+        self.assertIsNone(self.desk.thread)
+        self.assertIsNone(self.desk.path)
+        self.assertEqual(self.desk.current().phase,IDLE)
+        with self.assertRaises(TargetUnavailable):
+            await self.desk.enqueue(self.server,self.thread,'test',lambda:True)
+        self.assertTrue(all(c.args[0]=='thread/list' for c in self.server.call.await_args_list))
+
+    async def test_no_wrong_workspace_child_or_missing_history(self):
+        d=Desktop(self.root)
+        for bad in [dict(cwd='/'),dict(source='exec'),dict(parentThreadId='parent'),
+                    dict(attachedToThreadId='other'),dict(ephemeral=True),dict(path=None),
+                    dict(canAcceptDirectInput=False),dict(path=str(self.root/'not-found'))]:
+            self.server.call.return_value={'data':[dict(self.item,**bad)]}
+            await d.select(self.server)
+            self.assertIsNone(d.thread)
+        self.server.call.return_value={'data':[self.item,self.chat()]}
+        await d.select(self.server)
+        self.assertEqual(d.thread,self.thread)
+        for key,connected in [(None,True),(self.thread,False)]:
+            with self.assertRaises(TargetUnavailable):
+                await d.enqueue(self.server,key,'test',lambda:connected)
+        self.assertTrue(all(c.args[0]=='thread/list' for c in self.server.call.await_args_list))
+
+    async def test_exact_queue_and_receipt(self):
+        def call(method,args):
+            if method=='thread/list':
+                self.assertEqual(args['includedThreadIds'],[self.thread])
+                self.assertTrue(args['currentAccountOnly'])
+                self.assertFalse(args['archived'])
+                return {'data':[self.item]}
+            self.assertEqual(method,'thread/queue/add')
+            self.assertEqual(set(args),{'threadId','clientUserMessageId','input'})
+            self.assertEqual(args['threadId'],self.thread)
+            self.assertEqual(args['input'][0]['text'],'测试')
+            return {'queuedSubmission':{'id':'queued','clientUserMessageId':args['clientUserMessageId']}}
+        self.server.call.side_effect=call
+        await self.desk.enqueue(self.server,self.thread,'测试',lambda:True)
+        self.assertEqual(self.server.call.await_count,2)
+        self.server.call.side_effect=[{'data':[self.item]},
+                                      {'queuedSubmission':{'id':'queued','clientUserMessageId':'wrong'}}]
+        with self.assertRaises(RuntimeError):
+            await self.desk.enqueue(self.server,self.thread,'测试',lambda:True)
 
 if __name__=='__main__':unittest.main()

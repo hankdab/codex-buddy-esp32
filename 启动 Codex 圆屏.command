@@ -4,7 +4,7 @@ cd "${0:A:h}"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
 mkdir -p .cache
 if [[ ! -x .venv/bin/python ]]; then
-  echo '缺少 Python 运行环境，请参阅 buddy/README.md'
+  echo '请先在助手目录运行 zsh 准备环境.command'
   exit 1
 fi
 for item in Speech Approval Weather; do

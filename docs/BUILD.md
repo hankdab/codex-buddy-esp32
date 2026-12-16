@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [安装和更换形象](USAGE.md)
 
-克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.0](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.0) 的合并镜像和助手。
+克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.1](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.1) 的 Mac 助手和随附的 0.9.0 合并镜像。
 
 ## 固件
 
@@ -30,6 +30,8 @@ python -m esptool --chip esp32s3 merge-bin -o CodexBuddy-full.bin \
 ## Mac 助手与测试
 
 从仓库运行 `zsh 准备环境.command` 会准备虚拟环境、编译本机辅助程序并尝试连接开发板。已运行其他目录下的助手时请先从原窗口退出。每个副本的配对记录都放在自己的 `.cache` 目录里。不要上传该目录或其他本地数据。
+
+日常语音通过本机 Codex App Server 的 `thread/queue/add` 送入目标对话，不改动原有审批和沙盒设置。绑定脚本读取当前 Codex 命令环境里的 `CODEX_THREAD_ID`，通过当前账户的 `thread/list` 校验项目归属，通过 `thread/queue/list` 验证队列可用。状态监看只读取本地会话事件。助手不写 Codex 的数据库或历史文件。相关接口随 CLI 版本变化，测试版本为 0.177.4。
 
 只想跑测试时，在普通终端使用下面的命令。前端预览需要 Node.js 22.15+ 和 npm，原生测试需要 Clang。测试不会向真实项目提交语音任务。
 

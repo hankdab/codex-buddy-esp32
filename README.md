@@ -2,7 +2,7 @@
 
 在微雪 **ESP32-S3-Touch-AMOLED-1.75C** 上养一只会报进度的桌宠。按住它说出下一步，松手发给 Mac 上的 Codex。两根手指静按一下，圆屏还能当触控板。
 
-[下载 v0.9.0](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.0) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
+[下载 v0.9.1](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.1) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
 
 ![Codex Buddy 在雪景里显示桌宠、项目与进度](docs/cover.png)
 
@@ -14,18 +14,26 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| [完整固件 BIN](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/CodexBuddy-0.9.0-1.75C-full.bin) | 仅适用于上述型号，包含引导程序、分区表和应用 |
-| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/CodexBuddy-Mac-0.9.0.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
-| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
-| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.0/SHA256SUMS.txt) | 核对下载文件 |
+| [完整固件 BIN](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/CodexBuddy-0.9.0-1.75C-full.bin) | 仅适用于上述型号，包含引导程序、分区表和应用 |
+| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/CodexBuddy-Mac-0.9.1.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
+| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
+| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/SHA256SUMS.txt) | 核对下载文件 |
+
+**已在用 0.9.0？** 这次只更新 Mac 助手，圆屏不用重新刷机。[查看保留配对的升级方法](docs/USAGE.md)
 
 ### 第一次连接
 
 1. **先备份开发板上的程序和数据。** 将上面的完整合并 BIN 从地址 `0x0` 写入。它会覆盖原程序和分区表。自行编译得到的单独应用 `roundos.bin` 对应 `0x200000`，请勿混用。
 2. 解压 Mac 助手，阅读脚本后在解压目录运行 `zsh 准备环境.command`。终端提示配对时，核对并输入圆屏上的四位数。
-3. 保持终端窗口打开。之后可运行 `zsh "启动 Codex 圆屏.command"`。上下滑动选项目，先试一句“请只回复连接成功”。停止时按 Control+C。
+3. 保持助手窗口打开，上下滑动圆屏选择项目。项目只有一条可用的本地聊天时，直接按住桌宠说话，松手发送。可先试一句“请只回复连接成功”。
 
-**语音会直接发送。** Mac 在本地转写录音，文字进入所选项目的独立 Codex 语音会话，可能使用账户额度、执行命令或改动项目文件。发出前先核对项目名，需要审批时请在 Mac 确认。终端可能显示转写和回答。
+### 怎么发到我正在用的对话？
+
+把助手目录里的 `绑定当前对话.command` 拖到目标 Codex 聊天里，告诉 Codex **“运行这个脚本，把圆屏连到这里。”** 绑定成功后，圆屏会切换到这个项目，以后切回来也记得这条聊天。换聊天时再绑定一次。
+
+同一项目有多条聊天且还没绑定时，助手会暂停语音，避免发错。仅切换 Mac 前台窗口不会改变绑定。保持目标对话打开，正在执行任务时，语音会进入这条聊天的队列。
+
+**语音会直接发送。** 录音通过蓝牙传到 Mac 做本地中文听写，只有转写文字提交给目标对话。指令可能使用账户额度、执行命令或修改文件。请留意同音字误识别，需要审批时在 Mac 核对。
 
 ## 圆屏怎么读
 

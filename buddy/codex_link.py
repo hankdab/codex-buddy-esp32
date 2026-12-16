@@ -46,7 +46,7 @@ class Server:
             'codex','app-server','--stdio', env=env, stdin=-1,stdout=-1,stderr=-3,
             limit=32 * 1024 * 1024)
         self.reader = asyncio.create_task(self.read())
-        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.0'},
+        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.1'},
                                      'capabilities':{'experimentalApi':True}})
         self.write({'method':'initialized','params':{}})
 
@@ -140,7 +140,7 @@ class Server:
 
 
 class Voice:
-    """A separate thread keeps voice input out of unrelated desktop tasks."""
+    """Private execution path for --separate and the synthetic --test only."""
     def __init__(self, workspace, update, test=False):
         self.workspace, self.update, self.test = workspace, update, test
         self.project_id = None
@@ -221,32 +221,90 @@ class Voice:
         self.update()
 
 
+class TargetUnavailable(Exception):
+    """No eligible local chat for this recording. Never redirect its text."""
+
+
 class Desktop:
     """Follow lifecycle metadata for the selected local workspace, never copy message text."""
     def __init__(self, workspace, pinned=None):
         self.workspace, self.pinned = workspace, pinned
+        self.thread = None
+        self.ambiguous = False
         self.path, self.pos, self.inode = None, 0, None
         self.turn = ''
         self.panel = Panel(detail='等待新任务')
         self.finished = 0
 
-    async def select(self,server,exclude):
+    async def candidates(self,server,thread=None,exclude=None):
         params = {'cwd':str(self.workspace),'currentAccountOnly':True,'useStateDbOnly':True,
-                  'limit':5,'sortKey':'updated_at','sourceKinds':['vscode','cli','appServer','exec']}
-        if self.pinned: params['includedThreadIds'] = [self.pinned]
+                  'archived':False,'limit':30,'sortKey':'updated_at','sourceKinds':['vscode','cli']}
+        if thread: params['includedThreadIds'] = [thread]
         if exclude: params['excludedThreadIds'] = [exclude]
-        result = await server.call('thread/list',params)
         root = (Path(os.environ.get('CODEX_HOME', Path.home()/'.codex'))/'sessions').resolve()
-        for t in result.get('data',[]):
-            if t['id']==exclude or (self.pinned and t['id']!=self.pinned):continue
-            if t.get('parentThreadId') or t.get('ephemeral') or Path(t['cwd']).resolve()!=self.workspace:continue
-            path = Path(t.get('path') or '').resolve()
-            if not path.is_relative_to(root) or not path.name.endswith(t['id']+'.jsonl'):continue
-            if path != self.path:
-                self.path,self.pos,self.inode=path,0,None
-                self.panel=Panel(detail='等待新任务')
-                self.turn=''
+        matches=[]
+        while True:
+            result=await server.call('thread/list',params)
+            for t in result.get('data',[]):
+                if t['id']==exclude or (thread and t['id']!=thread):continue
+                if t.get('source') not in ('cli','vscode') or t.get('canAcceptDirectInput') is False:continue
+                if t.get('parentThreadId') or t.get('attachedToThreadId') or t.get('ephemeral'):continue
+                if not t.get('cwd') or Path(t['cwd']).resolve()!=self.workspace:continue
+                path = Path(t.get('path') or '').resolve()
+                if not path.is_relative_to(root) or not path.name.endswith(t['id']+'.jsonl') or not path.is_file():continue
+                matches.append((t['id'],path,clean(t.get('name') or '').replace('\n',' ')))
+            cursor=result.get('nextCursor')
+            if thread or len(matches)>=2 or not cursor:break
+            if cursor==params.get('cursor'):raise RuntimeError('对话列表未更新')
+            params=dict(params,cursor=cursor)
+        return matches
+
+    def reset(self,thread=None,path=None):
+        self.thread,self.path,self.pos,self.inode=thread,path,0,None
+        self.ambiguous=False
+        self.panel=Panel(detail='等待新任务' if thread else '请在 Mac 打开对话')
+        self.turn=''
+        self.finished=0
+
+    async def select(self,server,exclude=None):
+        pinned=self.pinned
+        matches=await self.candidates(server,pinned,exclude)
+        if pinned!=self.pinned:return
+        if not matches:
+            self.reset()
             return
+        # Most recently updated does not imply foreground. It is OK for
+        # read-only progress, but not enough to send a voice instruction.
+        ambiguous=not self.pinned and len(matches)>1
+        thread,path,title=matches[0]
+        if (thread,path)!=(self.thread,self.path):
+            self.reset(thread,path)
+            print('跟随对话',title[:60],thread)
+        if ambiguous and not self.ambiguous:
+            print('此项目有多条对话。请在目标 Codex 对话里运行“绑定当前对话.command”。')
+        self.ambiguous=ambiguous
+
+    @property
+    def voice_target(self):
+        return None if self.ambiguous else self.thread
+
+    async def enqueue(self,server,target,text,connected):
+        # Capture at the first audio packet, then re-check account, project and
+        # thread immediately before sending. Never reselect "latest" here.
+        if not target or (self.pinned and target!=self.pinned) or not self.workspace.is_dir():
+            raise TargetUnavailable
+        matches=await self.candidates(server,self.pinned)
+        if len(matches)!=1 or matches[0][0]!=target or not connected():
+            raise TargetUnavailable
+        message_id=str(uuid.uuid4())
+        result=await server.call('thread/queue/add',{
+            'threadId':target,'clientUserMessageId':message_id,
+            'input':[{'type':'text','text':text,'text_elements':[]}],
+        })
+        receipt=result['queuedSubmission']
+        if not receipt.get('id') or receipt.get('clientUserMessageId')!=message_id:
+            raise RuntimeError('无法确认语音回执')
+        print('语音已入队',target,'请保持目标对话打开，忙时等待当前任务结束。')
 
     def apply(self,event):
         kind,turn=event.get('type'),event.get('turn_id')
