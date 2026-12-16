@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [安装和更换形象](USAGE.md)
 
-克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.1](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.1) 的 Mac 助手和随附的 0.9.0 合并镜像。
+克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.2](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.2) 的 Mac 助手和随附的 0.9.2 固件。
 
 ## 固件
 
@@ -33,6 +33,8 @@ python -m esptool --chip esp32s3 merge-bin -o CodexBuddy-full.bin \
 
 日常语音通过本机 Codex App Server 的 `thread/queue/add` 送入目标对话，不改动原有审批和沙盒设置。绑定脚本读取当前 Codex 命令环境里的 `CODEX_THREAD_ID`，通过当前账户的 `thread/list` 校验项目归属，通过 `thread/queue/list` 验证队列可用。状态监看只读取本地会话事件。助手不写 Codex 的数据库或历史文件。相关接口随 CLI 版本变化，测试版本为 0.177.4。
 
+助手选择剩余百分比较低的有效额度，使用同一条记录的 `resetsAt` 计算剩余分钟。蓝牙状态包 Q 的第 18 字节（从 0 开始计数）中，标志位 `0x02` 表示偏移 4 的小端 16 位数值为剩余分钟。`0x01` 仍表示语音就绪。旧助手没有设置倒计时标志，新固件会隐藏时间前缀。
+
 只想跑测试时，在普通终端使用下面的命令。前端预览需要 Node.js 22.15+ 和 npm，原生测试需要 Clang。测试不会向真实项目提交语音任务。
 
 ```sh
@@ -54,6 +56,6 @@ open output/codex/preview.html
 
 默认预览读取固件内的 RGB565 与透明度图层，无需私人原始图集。可用上、下滑动和长按测试交互。页面不会访问话筒、控制鼠标或发送真实指令。
 
-如果正在制作自己的固件，请把合规的 8 × 9 PNG 图集放在 `design/buddy/private/hab.png`，然后执行 `npm run build:custom --prefix design/buddy`。这会重新生成动画、天气和图像描述文件，需再次编译并检查 8 MiB 应用分区是否足够。预览字体和字形因系统而异。只想更换 v0.9.0 的动画时，可按[使用说明](USAGE.md)使用免编译换装工具。
+如果正在制作自己的固件，请把合规的 8 × 9 PNG 图集放在 `design/buddy/private/hab.png`，然后执行 `npm run build:custom --prefix design/buddy`。这会重新生成动画、天气和图像描述文件，需再次编译并检查 8 MiB 应用分区是否足够。预览字体和字形因系统而异。只想更换 v0.9.2 的动画时，可按[使用说明](USAGE.md)使用免编译换装工具。
 
 图标资源使用 `node design/roundpad/build.cjs` 和 `node tools/build_board_images.cjs` 生成。重新编译或签名 RoundPad 后，Mac 可能要求重新授权。

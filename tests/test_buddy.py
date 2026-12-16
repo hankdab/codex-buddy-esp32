@@ -20,15 +20,47 @@ from diagnostic import loopback
 
 class WireTests(unittest.TestCase):
     def test_limits(self):
-        self.assertEqual(limits({}),(-1,0))
+        self.assertEqual(limits({}),Quota())
         a={'primary':{'usedPercent':0,'windowDurationMins':10080},'secondary':{'usedPercent':72,'windowDurationMins':300}}
-        self.assertEqual(limits({'rateLimits':a}),(28,300))
+        self.assertEqual(limits({'rateLimits':a}),Quota(28))
         a['secondary']['resetsAt']=1
-        self.assertEqual(limits({'rateLimitsByLimitId':{'codex':a}}),(100,10080))
+        self.assertEqual(limits({'rateLimitsByLimitId':{'codex':a}}),Quota(100))
         a['primary']['usedPercent']=100
-        self.assertEqual(limits({'rateLimits':a}),(0,10080))
+        self.assertEqual(limits({'rateLimits':a}),Quota(0))
         a['limitId']='review'
-        self.assertEqual(limits({'rateLimits':a}),(-1,0))
+        self.assertEqual(limits({'rateLimits':a}),Quota())
+
+    def test_deadline_matches_selected_window(self):
+        now=1_800_000_000
+        week=dict(usedPercent=35,windowDurationMins=10080,resetsAt=now+5*86400+21*3600)
+        short=dict(usedPercent=25,windowDurationMins=300,resetsAt=now+7199)
+        result={'rateLimits':{'primary':week,'secondary':short}}
+        self.assertEqual(limits(result,now).display(now),(65,8460))
+        short['usedPercent']=75
+        self.assertEqual(limits(result,now).display(now),(25,120))
+        self.assertEqual(limits(result,now+7200),Quota(65,week['resetsAt']))
+        self.assertEqual(limits(result,week['resetsAt']),Quota())
+
+    def test_invalid_reset_never_becomes_window_length(self):
+        for reset in (None,False,0,-1,'later',float('nan'),1_900_000_000_000):
+            data=dict(usedPercent=35,windowDurationMins=10080,resetsAt=reset)
+            self.assertEqual(limits({'rateLimits':{'primary':data}}).display(100),(65,0))
+        data=dict(usedPercent=35,windowDurationMins=None,resetsAt=105)
+        self.assertEqual(limits({'rateLimits':{'primary':data}},100).display(100),(65,1))
+
+    def test_ble_countdown_ticks_without_new_api_data(self):
+        b=Buddy(Path.cwd())
+        b.quota=Quota(65,1_800_000_000)
+        b.desktop.thread='active'
+        b.ready=True
+        for left,minutes in [(6*86400,8640),(5*86400,7200),(3601,61),(60,1),(.2,1),(0,0),(-1,0)]:
+            with patch('bridge.time.time',return_value=b.quota.resets_at-left):
+                packet=b.panel().packet()
+            self.assertEqual(struct.unpack_from('<H',packet,4)[0],minutes)
+            self.assertEqual(packet[18],3 if minutes else 1)
+            self.assertEqual(packet[2],65 if minutes else 255)
+        self.assertEqual(Panel(quota=65,reset_minutes=8460).packet()[18],2)
+        self.assertEqual(Panel(quota=65).packet()[18],0)
 
     def test_utf8(self):
         packet=Panel(detail='a'+'测试'*50).packet()

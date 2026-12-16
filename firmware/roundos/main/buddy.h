@@ -12,7 +12,8 @@
 enum buddy_phase {B_IDLE,B_WORK,B_WAIT,B_DONE,B_FAILED,B_STOP,B_ASR,B_ERROR,B_SENT};
 typedef struct {
     uint32_t task, elapsed;
-    int quota, minutes, phase, done, total;
+    int quota, phase, done, total;
+    uint16_t reset_minutes;
     char detail[100];
     uint64_t seen;
     bool linked, ready, recording, uploading;

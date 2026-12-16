@@ -1,4 +1,4 @@
-"""RoundOS 0.9.0 single-packet BLE state and independent IMA audio blocks."""
+"""RoundOS single-packet BLE state and independent IMA audio blocks."""
 import math
 import struct
 import time
@@ -18,24 +18,46 @@ STEP=(7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80
       15289,16818,18500,20350,22385,24623,27086,29794,32767)
 ADJUST=(-1,-1,-1,-1,2,4,6,8)
 
-def limits(result):
+RESET_FLAG = 0x02
+
+
+@dataclass(frozen=True)
+class Quota:
+    percent:int=-1
+    resets_at:int=0
+
+    def display(self,now):
+        if not self.resets_at:return self.percent,0
+        if self.resets_at<=now:return -1,0
+        minutes=math.ceil((self.resets_at-now)/60)
+        return self.percent,minutes if minutes<=65535 else 0
+
+
+def limits(result,now=None):
+    if now is None:now=time.time()
     buckets=result.get('rateLimitsByLimitId') or {}
     data=buckets.get("codex") or result.get("rateLimits") or {}
-    if data.get('limitId') not in (None,'codex'):return -1,0
+    if data.get('limitId') not in (None,'codex'):return Quota()
     windows=[]
     for x in (data.get("primary"),data.get("secondary")):
         if not isinstance(x,dict):continue
         used,minutes=x.get("usedPercent"),x.get("windowDurationMins")
-        if type(used) not in (int,float) or not math.isfinite(used) or type(minutes)!=int or not 0<minutes<=65535:continue
-        if x.get("resetsAt") and x["resetsAt"]<=time.time():continue
-        windows.append((max(0,min(100,round(100-used))),minutes))
-    # The tighter active window is the one that can stop the next task.
-    return min(windows,default=(-1,0))
+        if type(used) not in (int,float) or not math.isfinite(used):continue
+        if minutes is not None and (type(minutes)!=int or not 0<minutes<=65535):continue
+        reset=x.get('resetsAt')
+        if type(reset)!=int or reset<=0 or reset>now+65535*60:reset=0
+        if reset and reset<=now:continue
+        windows.append((max(0,min(100,round(100-used))),minutes or 65536,reset))
+    # Keep the deadline belonging to the tighter active window. On ties
+    # preserve the previous preference for the shorter quota window.
+    if not windows:return Quota()
+    percent,_,reset=min(windows,key=lambda w:w[:2])
+    return Quota(percent,reset)
 
 @dataclass
 class Panel:
     quota:int=-1
-    minutes:int=0
+    reset_minutes:int=0
     phase:int=IDLE
     done:int=0
     total:int=0
@@ -47,8 +69,9 @@ class Panel:
     def packet(self):
         seconds=max(0,int(time.time()-self.started)) if self.started and self.phase==WORK else 0
         text=' '.join(self.detail.replace('\0','').split()).encode()[:99].decode('utf8','ignore').encode()
+        flags=int(self.ready) | (RESET_FLAG if self.reset_minutes else 0)
         return struct.pack('<cBBBHHHIIB',b'Q',1,255 if self.quota<0 else self.quota,
-             self.phase,self.minutes,self.done,self.total,self.task,seconds,int(self.ready))+text
+             self.phase,self.reset_minutes,self.done,self.total,self.task,seconds,flags)+text
 
 def decode(data):
     out=array('h')

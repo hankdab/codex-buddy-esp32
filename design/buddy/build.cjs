@@ -104,7 +104,7 @@ function Face({mode,kind=0,t=8,frame}){
  const s=mode===1;
  const pet=frame??[9,13,18][mode], color=s?'#ff8798':ice;
  return svg(466,466,h('circle',{cx:233,cy:233,r:233,fill:bg}),h(Ring,{value:81}),
- move(159,63,sprites.codex),label(220,137,'7d  81%',20,ice,650,'end'),
+ move(159,63,sprites.codex),label(220,137,'6d  81%',20,ice,650,'end'),
  h('g',{},box(232,120,2,18,1,'#364049'),move(246,115,h([BatteryMedium,BatteryCharging,BatteryLow][mode],{size:28,color:['#e6ebf3','#87ef96','#ffb159'][mode],strokeWidth:2})),label(281,137,['68%','69%','18%'][mode],20,['#e6ebf3','#87ef96','#ffb159'][mode],600,'start')),
  sky(kind,t),move(147,153,h("g",{transform:"scale(.896)"},sprites[pet])),label(233,375,s?'':'开发板   1/46',20,'#a2b1c6',500),
  label(233,397,['修改文件   2 / 5','','已完成'][mode],21,'#e5edf7',550),
@@ -117,7 +117,7 @@ fs.mkdirSync(out,{recursive:true});
 fs.writeFileSync(path.join(out,'preview.png'),renderSvg(svg(1474,492,box(0,0,1474,492,0,'#11151c'),...faces)).asPng());
 fs.writeFileSync(path.join(out,'touchpad.png'),renderSvg(svg(466,466,h('circle',{cx:233,cy:233,r:233,fill:bg}),
  h(Ring,{value:81}),box(164,67,138,42,21,'#133c3c'),label(233,96,'触控板',22,ice),
- label(220,137,'7d  81%',20,ice,650,'end'),box(232,120,2,18,1,'#364049'),
+ label(220,137,'6d  81%',20,ice,650,'end'),box(232,120,2,18,1,'#364049'),
  move(246,115,h(BatteryMedium,{size:28,color:'#e6ebf3',strokeWidth:2})),label(281,137,'68%',20,'#e6ebf3',580,'start'),
  move(137,146,sprites.pad),label(233,380,'双指长按退出',22,'#e5edf7'))).asPng());
 const html=fs.readFileSync(path.join(__dirname,'template.html'),'utf8');

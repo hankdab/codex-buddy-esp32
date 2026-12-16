@@ -1,6 +1,7 @@
 #include "device.h"
 #include "battery.h"
 #include "buddy.h"
+#include "quota_reset.h"
 #include "pad_input.h"
 #include "buddy_wire.h"
 #include "host/ble_hs.h"
@@ -92,10 +93,11 @@ static uint16_t u16(const uint8_t *p){return p[0]|(p[1]<<8);}
 static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctxt,void *arg){
     if(ctxt->op==BLE_GATT_ACCESS_OP_READ_CHR){
         battery_t power=battery_snapshot();
-        char status[320];
+        char status[320],reset[8];
         LOCK();
-        int n=snprintf(status,sizeof(status),"{\"v\":2,\"linked\":%d,\"quota\":%d,\"phase\":%d,\"mic\":%d,\"speaker\":%d,\"chimes\":%lu,\"muted\":%d,\"volume\":%d,\"task\":%lu,\"ready\":%d,\"played\":%lu,\"build\":\"0.9.0\",\"bat\":%d,\"chg\":%d,\"usb\":%d,\"proj\":%d,\"pad\":%d,\"ps\":%d,\"wx\":%d}",
-            state.linked,state.quota,state.phase,mic_ok,audio_ready,(unsigned long)tones,device_settings.muted,device_settings.volume,(unsigned long)state.task,state.ready,(unsigned long)completed_tones,power.percent,power.charging,power.usb,project_index,pad_active,state.pad_status,state.weather);
+        buddy_reset_tag(reset,state.linked && state.quota>=0 ? state.reset_minutes : 0);
+        int n=snprintf(status,sizeof(status),"{\"v\":2,\"linked\":%d,\"quota\":%d,\"phase\":%d,\"mic\":%d,\"speaker\":%d,\"chimes\":%lu,\"muted\":%d,\"volume\":%d,\"task\":%lu,\"ready\":%d,\"played\":%lu,\"build\":\"0.9.2\",\"reset\":\"%s\",\"bat\":%d,\"chg\":%d,\"usb\":%d,\"proj\":%d,\"pad\":%d,\"ps\":%d,\"wx\":%d}",
+            state.linked,state.quota,state.phase,mic_ok,audio_ready,(unsigned long)tones,device_settings.muted,device_settings.volume,(unsigned long)state.task,state.ready,(unsigned long)completed_tones,reset,power.percent,power.charging,power.usb,project_index,pad_active,state.pad_status,state.weather);
         UNLOCK();
         if(n<0||n>=(int)sizeof(status))return BLE_ATT_ERR_INSUFFICIENT_RES;
         return os_mbuf_append(ctxt->om,status,n)?BLE_ATT_ERR_INSUFFICIENT_RES:0;
@@ -128,7 +130,7 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
         if(stream==u32(b+1)&&finished&&sent==written){cancel_voice();state.ready=false;}
         UNLOCK();return 0;
     }
-    // Version 1 status: Q, version, remaining, phase, minutes, done/total, task, elapsed, flags, UTF-8.
+    // Q v1: flags bit 0 = voice ready, bit 1 = minutes until the quota resets.
     if(n<19||b[0]!='Q'||b[1]!=1||(b[2]>100&&b[2]!=255)||b[3]>B_SENT||
        u16(b+6)>u16(b+8)||n-19>=sizeof(state.detail)||memchr(b+19,0,n-19))return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
     uint32_t task=u32(b+10);
@@ -137,7 +139,8 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     bool play=state.linked&&now_ms()-state.seen<BUDDY_TIMEOUT_MS&&task&&task!=heard&&
         state.task==task&&(state.phase==B_WORK||state.phase==B_WAIT||state.phase==B_SENT)&&b[3]==B_DONE;
     if(play){heard=task;tones++;}
-    state.linked=true;state.seen=now_ms();state.quota=b[2]==255?-1:b[2];state.minutes=u16(b+4);
+    state.linked=true;state.seen=now_ms();state.quota=b[2]==255?-1:b[2];
+    state.reset_minutes=buddy_reset_minutes(u16(b+4),b[18]);
     state.phase=b[3];state.done=u16(b+6);state.total=u16(b+8);state.task=task;state.elapsed=u32(b+14);
     state.ready=(b[18]&1)&&subscribed&&mic_ok&&room;
     memcpy(state.detail,b+19,n-19);state.detail[n-19]=0;

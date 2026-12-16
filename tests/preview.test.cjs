@@ -12,6 +12,10 @@ let timer;
 const c=vm.createContext({document:{querySelector:()=>face,querySelectorAll:q=>q.includes("#sky")?choices:buttons},
  matchMedia:()=>({matches:true}),setTimeout:f=>{timer=f;return 1},clearTimeout:()=>{timer=null}});
 vm.runInContext(script,c);
+assert.equal(q.textContent,'6d  81%');
+for(const [minutes,label] of [[7200,'5d'],[1440,'1d'],[1380,'23h'],[60,'1h'],[59,'59m'],[1,'1m'],[0,'']]){
+ assert.equal(c.resetTag(minutes),label);
+}
 function gesture(x,y,toX,toY){
  face.onpointerdown({clientX:x,clientY:y});
  if(toX!==undefined)face.onpointermove({clientX:toX,clientY:toY});

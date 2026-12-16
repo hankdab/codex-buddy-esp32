@@ -46,7 +46,7 @@ class Server:
             'codex','app-server','--stdio', env=env, stdin=-1,stdout=-1,stderr=-3,
             limit=32 * 1024 * 1024)
         self.reader = asyncio.create_task(self.read())
-        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.1'},
+        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.2'},
                                      'capabilities':{'experimentalApi':True}})
         self.write({'method':'initialized','params':{}})
 

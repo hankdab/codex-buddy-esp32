@@ -1,4 +1,4 @@
-"""Codex Buddy 0.9.1 · one Mac, one bonded BLE device, one selected workspace."""
+"""Codex Buddy 0.9.2 · one Mac, one bonded BLE device, one selected workspace."""
 import argparse
 import asyncio
 import contextlib
@@ -16,7 +16,7 @@ from bleak import BleakClient, BleakScanner
 from pad_link import Pad
 import weather
 from codex_link import Desktop, Server, TargetUnavailable, Voice, clean
-from wire import (Panel, Recording, SCREEN, SERVICE, VOICE, NAVIGATION,
+from wire import (Panel, Quota, Recording, SCREEN, SERVICE, VOICE, NAVIGATION,
                   IDLE, WORK, WAIT, DONE, SENT, ASR, ERROR, limits)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,7 +150,7 @@ class Buddy:
         self.binding_version=self.target_version()
         self.binding_error=False
         self.record_target=None
-        self.quota = (-1,0)
+        self.quota = Quota()
         self.refresh = asyncio.Event()
         self.overlay = None
         self.busy = False
@@ -194,7 +194,8 @@ class Buddy:
         if not available and self.overlay is None and not self.test and state.phase==IDLE:
             need_pin=self.binding_error or self.desktop.ambiguous or self.desktop.pinned
             state=Panel(detail='请在 Mac 绑定对话' if need_pin else '请在 Mac 打开对话')
-        return replace(state,quota=self.quota[0],minutes=self.quota[1],
+        percent,minutes=self.quota.display(time.time())
+        return replace(state,quota=percent,reset_minutes=minutes,
                        ready=self.ready and available and not self.busy and not self.test)
 
     def changed(self):
@@ -312,14 +313,17 @@ class Buddy:
             try:
                 value=limits(await self.server.call('account/rateLimits/read',{}))
             except (RuntimeError,ConnectionError,TimeoutError):
-                value=(-1,0)
+                value=Quota()
             if value!=self.quota:
                 self.quota=value
-                print('剩余额度',value[0] if value[0]>=0 else '暂不可用','窗口分钟数',value[1])
+                print('剩余额度',value.percent if value.percent>=0 else '暂不可用',
+                      '重置时间',time.strftime('%m-%d %H:%M',time.localtime(value.resets_at)) if value.resets_at else '--')
                 self.changed()
-            await asyncio.sleep(8)
+            delay=180 if value.percent>=0 else 30
+            if value.resets_at:delay=min(delay,max(1,value.resets_at-time.time()+1))
+            await asyncio.sleep(min(delay,8))
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self.refresh.wait(),172 if value[0]>=0 else 22)
+                if delay>8:await asyncio.wait_for(self.refresh.wait(),delay-8)
 
     async def watch_desktop(self):
         while True:
@@ -388,12 +392,13 @@ class Buddy:
                 print('圆屏项目回读',actual['proj'])
                 continue
             await self.write(link,state.packet())
-            key=(state.phase,state.quota,state.task,state.ready)
+            key=(state.phase,state.quota,state.task,state.ready,state.reset_minutes)
             if previous!=key:
                 actual=json.loads(await asyncio.wait_for(link.read_gatt_char(SCREEN),4))
                 if (actual['phase'],actual['quota'],actual['task'])!=key[:3]:
                     raise RuntimeError('圆屏回读不一致')
                 print('圆屏回读', state.detail,'状态',actual['phase'],'额度',actual['quota'],
+                      '重置倒计时',actual.get('reset') or '--',
                       '提示音计数',actual['chimes'],'语音',actual.get('ready',False))
                 previous=key
                 if self.test and state.phase==DONE:
@@ -553,9 +558,9 @@ class Buddy:
             if not self.test:self.spawn(self.watch_desktop())
             else:
                 for _ in range(100):
-                    if self.quota[0]>=0:break
+                    if self.quota.percent>=0:break
                     await asyncio.sleep(.2)
-                if self.quota[0]<0:raise RuntimeError('无法读取测试额度')
+                if self.quota.percent<0:raise RuntimeError('无法读取测试额度')
             while not self.server.closed.is_set():
                 try:
                     connection=asyncio.create_task(self.connect())

@@ -2,7 +2,7 @@
 
 在微雪 **ESP32-S3-Touch-AMOLED-1.75C** 上养一只会报进度的桌宠。按住它说出下一步，松手发给 Mac 上的 Codex。两根手指静按一下，圆屏还能当触控板。
 
-[下载 v0.9.1](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.1) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
+[下载 v0.9.2](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.2) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
 
 ![Codex Buddy 在雪景里显示桌宠、项目与进度](docs/cover.png)
 
@@ -14,12 +14,13 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| [完整固件 BIN](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/CodexBuddy-0.9.0-1.75C-full.bin) | 仅适用于上述型号，包含引导程序、分区表和应用 |
-| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/CodexBuddy-Mac-0.9.1.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
-| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
-| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.1/SHA256SUMS.txt) | 核对下载文件 |
+| [首次安装 · 完整固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-0.9.2-1.75C-full.bin) | 写入地址 `0x0`，包含引导程序、分区表和应用 |
+| [旧版升级 · 应用固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-0.9.2-1.75C-app-0x200000.bin) | 仅适用于已有本项目 0.9.0 分区表的 32 MB 圆屏，写入地址 `0x200000` |
+| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-Mac-0.9.2.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
+| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
+| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/SHA256SUMS.txt) | 核对下载文件 |
 
-**已在用 0.9.0？** 这次只更新 Mac 助手，圆屏不用重新刷机。[查看保留配对的升级方法](docs/USAGE.md)
+**v0.9.2 新增额度重置倒计时。** 需要同时更新圆屏固件和 Mac 助手。两种 BIN 只选一种，刷入前请先备份。用过自定义形象的用户请用新版工具重新生成固件。[查看升级步骤](docs/USAGE.md)
 
 ### 第一次连接
 
@@ -40,6 +41,7 @@
 ![工作、录音、完成三个界面示例](output/codex/preview.png)
 
 - 外圈和左侧百分比显示剩余额度。若有多个有效额度窗口，显示剩余比例更低的一个。右侧为开发板电量。
+- 使用 0.9.2 固件和助手时，百分比前的时间为该额度的重置倒计时。按天、小时、分钟向上取整，例如剩 5 天 21 小时显示 `6d`，剩 5 天显示 `5d`。未返回重置时间时只显示百分比。0.9.0 固件显示固定周期。
 - “开发板 1/46”表示当前项目叫“开发板”，在本次读取的 46 个项目中排第 1。项目数随 Mac 上的工作区而变化。
 - 下方显示当前阶段和用时，有明确步骤时显示已完成步数。任务成功结束可播放提示音，静音和音量在设备设置中调整。
 
@@ -56,7 +58,7 @@
 
 ## 换个形象，看看天气
 
-示例桌宠叫小补丁。准备自己的 **1536 × 1872 透明 PNG 图集**，按 8 列 × 9 行排好动作。用[换装工具](tools/custom-pet)将其中 41 帧写进新版固件，再刷入圆屏。工具只接受本项目发布的原版 v0.9.0 完整 BIN。[查看图集布局和命令](docs/USAGE.md)
+示例桌宠叫小补丁。准备自己的 **1536 × 1872 透明 PNG 图集**，按 8 列 × 9 行排好动作。用[换装工具](tools/custom-pet)将其中 41 帧写进新版固件，再刷入圆屏。工具只接受本项目发布的原版 v0.9.2 完整 BIN。[查看图集布局和命令](docs/USAGE.md)
 
 ![晴、多云、雨、雪和大风的背景变化](docs/weather.gif)
 
@@ -68,6 +70,6 @@
 
 [ESP-IDF 固件](firmware/roundos) · [Mac 助手](buddy) · [界面和天气动画](design/buddy) · [测试](tests) · [构建说明](docs/BUILD.md)
 
-已在 1.75C 上验证应用写入、蓝牙任务与额度同步、五种天气模式回读及 Mac 默认天气联动。公开版源码已重新编译，桌面测试包含语音编解码、手势、天气与异常数据。预览图和视频使用示例数据。换装固件已验证镜像校验和与摘要，未逐个刷机验证用户图集。全新空板安装、实际收音和提示音听感仍需在使用环境中核对。
+已在 1.75C 上验证应用写入、蓝牙任务与额度同步、五种天气模式回读及 Mac 默认天气联动。实机回读确认了天、小时、分钟切换及无重置时间的显示。公开版源码已重新编译，桌面测试包含语音编解码、手势、天气与异常数据。预览图和视频使用示例数据。换装固件已验证镜像校验和与摘要，未逐个刷机验证用户图集。全新空板安装、实际收音和提示音听感仍需在使用环境中核对。
 
 社区项目，第三方组件声明见 [licenses](licenses)。设计思路参考 [Claude Desktop Buddy](https://github.com/vthinkxie/claude-desktop-buddy-esp32)、[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) 与 [Codex Island](https://github.com/WildBeast114514/codex-island-waveshare)。

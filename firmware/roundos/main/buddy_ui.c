@@ -1,4 +1,5 @@
 #include "buddy.h"
+#include "quota_reset.h"
 #include "battery.h"
 #include "gesture.h"
 #include "pad_input.h"
@@ -215,9 +216,9 @@ void buddy_refresh(void){
     }
     if(q<0)title(quota,"--");
     else{
-        if(s.minutes==10080)snprintf(a,sizeof(a),"7d  %d%%",q);
-        else if(s.minutes==300)snprintf(a,sizeof(a),"5h  %d%%",q);
-        else snprintf(a,sizeof(a),"%d%%",q);
+        char reset[8];
+        buddy_reset_tag(reset,s.reset_minutes);
+        snprintf(a,sizeof(a),"%s%s%d%%",reset,*reset?"  ":"",q);
         title(quota,a);
     }
     if(pad.on){
