@@ -78,11 +78,13 @@ class Pad:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
 
-    async def run(self,simulate=False,probe_only=False):
-        while await self.session(simulate,probe_only):
-            if self.active and not self.paused:self.resume=True
+    async def run(self,simulate=False,probe_only=False,while_active=False):
+        while not while_active or self.active:
+            # An ENTER that launched us arrived before the pipe existed.
+            self.resume=self.active and not self.paused
+            if not await self.session(simulate,probe_only,while_active):break
 
-    async def session(self,simulate,probe_only):
+    async def session(self,simulate,probe_only,while_active):
         # LaunchServices gives the helper its own TCC identity. No shell,
         # text entry, remote access, global event taps or persistent input logs.
         with tempfile.TemporaryDirectory(prefix='roundpad-') as folder:
@@ -95,10 +97,11 @@ class Pad:
                 args=['/usr/bin/open','-n','-g','-W','--stdin',str(inp),'--stdout',str(out),
                       str(APP),'--args','--simulate' if simulate else '--bridge']
                 child=await asyncio.create_subprocess_exec(*args)
-                next_check=0
+                next_check=time.monotonic()+2
                 next_probe=time.monotonic()+8
                 buffer=b''
                 while child.returncode is None:
+                    if while_active and not self.active:return True
                     try:buffer+=os.read(recv,256)
                     except BlockingIOError:pass
                     while b'\n' in buffer:
@@ -106,9 +109,11 @@ class Pad:
                         if line in (b'ready',b'permission'):
                             self.status=1 if line==b'ready' else 2
                             if not probe_only:print('RoundPad', '已就绪' if self.status==1 else '等待 Mac 辅助功能授权')
-                            if self.status==1 and self.resume:
+                            if self.resume:
                                 self.resume=False
-                                if self.active and not self.paused:self.send('on')
+                                if self.active and not self.paused:
+                                    if self.status==2:self.check_until=time.monotonic()+120
+                                    self.send('on')
                     now=time.monotonic()
                     if not probe_only and self.status==2 and next_probe<=now<self.check_until:
                         next_probe=now+12
@@ -119,7 +124,7 @@ class Pad:
                         if self.active and now-self.last_time>122:self.reset()
                         self.send('check')
                         next_check=now+2
-                    await asyncio.sleep(.2)
+                    await asyncio.sleep(.2 if self.status else .05)
                 print('RoundPad 已退出，保留圆屏其他功能。')
             except OSError as e:print('无法打开 RoundPad',type(e).__name__)
             finally:

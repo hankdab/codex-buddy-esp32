@@ -46,7 +46,7 @@ class Server:
             'codex','app-server','--stdio', env=env, stdin=-1,stdout=-1,stderr=-3,
             limit=32 * 1024 * 1024)
         self.reader = asyncio.create_task(self.read())
-        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.2'},
+        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.3'},
                                      'capabilities':{'experimentalApi':True}})
         self.write({'method':'initialized','params':{}})
 
@@ -139,6 +139,57 @@ class Server:
         await asyncio.gather(self.reader,return_exceptions=True)
 
 
+class OnDemandServer:
+    """Share one short-lived CLI for lookups and queue submissions, never for running turns."""
+    def __init__(self, notify, idle=6):
+        self.notify = notify
+        self.idle = idle
+        self.lock = asyncio.Lock()
+        self.server = None
+        self.timer = None
+        self.users = 0
+        self.closing = set()
+
+    def retire(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        if self.server:
+            task = asyncio.create_task(self.server.close())
+            self.closing.add(task)
+            task.add_done_callback(self.closing.discard)
+            self.server = None
+
+    async def call(self, method, params, timeout=30):
+        async with self.lock:
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            if self.server and self.server.closed.is_set():
+                self.retire()
+            if self.server is None:
+                server = Server(self.notify)
+                try:
+                    await server.start()
+                except BaseException:
+                    await server.close()
+                    raise
+                self.server = server
+            server = self.server
+            self.users += 1
+        try:
+            # In particular, never retry a queue/add with an uncertain receipt.
+            return await server.call(method, params, timeout)
+        finally:
+            self.users -= 1
+            if not self.users and self.server is not None:
+                self.timer = asyncio.get_running_loop().call_later(self.idle, self.retire)
+
+    async def close(self):
+        self.retire()
+        await asyncio.gather(*self.closing, return_exceptions=True)
+
+
 class Voice:
     """Private execution path for --separate and the synthetic --test only."""
     def __init__(self, workspace, update, test=False):
@@ -225,21 +276,91 @@ class TargetUnavailable(Exception):
     """No eligible local chat for this recording. Never redirect its text."""
 
 
+BLOCK = 64 * 1024
+EVENT_KINDS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"',
+               b'"task_failed"', b'"item_completed"')
+
+
+def is_activity(line):
+    return b'"event_msg"' in line[:160] and any(k in line[:260] for k in EVENT_KINDS)
+
+
+def activity(line):
+    """Keep only lifecycle metadata, never the message or tool result."""
+    try:
+        obj = json.loads(line)
+        if obj.get('type') != 'event_msg':
+            return None
+        p = obj['payload']
+        return dict(type=p.get('type'), turn_id=p.get('turn_id'), started_at=p.get('started_at'),
+                    completed_at=p.get('completed_at'), item={'type':(p.get('item') or {}).get('type')})
+    except (ValueError, AttributeError, KeyError, TypeError):
+        return None
+
+
+def latest_start(f, end):
+    """Search backwards in bounded blocks. A line crossing a block belongs to its start."""
+    while end:
+        start = max(0, end - BLOCK)
+        base = max(0, start - 1)
+        f.seek(base)
+        block = f.read(end - base + 260)
+        limit = len(block)
+        while (i := block.rfind(b'"task_started"', 0, limit)) >= 0:
+            limit = i
+            offset = block.rfind(b'\n', max(0, i - 260), i) + 1
+            if (not offset and (base or i >= 260)) or not start <= base + offset < end:
+                continue
+            f.seek(base + offset)
+            line = f.readline(BLOCK)
+            if line.endswith(b'\n'):
+                event = activity(line)
+                if event and event['type'] == 'task_started' and event['turn_id']:
+                    return base + offset
+        end = start
+    return 0
+
+
+def read_activity(path, inode, pos, partial):
+    """Read a fixed snapshot. Skip large unrelated rows even while they are being appended."""
+    events = []
+    with path.open('rb') as f:
+        info = os.fstat(f.fileno())
+        reset = inode != info.st_ino or info.st_size < pos
+        if reset:
+            pos, partial = latest_start(f, info.st_size), b''
+        if partial is not None:
+            partial = bytearray(partial)
+        f.seek(pos)
+        while pos < info.st_size:
+            chunk = f.readline(min(BLOCK, info.st_size - pos))
+            if not chunk:
+                break
+            pos += len(chunk)
+            if partial is not None:
+                partial.extend(chunk)
+                if (len(partial) >= 260 and not is_activity(partial)) or (
+                        len(partial) > 4 * BLOCK and b'"item_completed"' in partial[:260]):
+                    # Oversized item details are optional. Never skip a task's final state.
+                    partial = None
+            if chunk.endswith(b'\n'):
+                if partial and is_activity(partial) and (event := activity(partial)):
+                    events.append(event)
+                partial = bytearray()
+    return info.st_ino, pos, bytes(partial) if partial is not None else None, reset, events
+
+
 class Desktop:
     """Follow lifecycle metadata for the selected local workspace, never copy message text."""
     def __init__(self, workspace, pinned=None):
         self.workspace, self.pinned = workspace, pinned
-        self.thread = None
-        self.ambiguous = False
-        self.path, self.pos, self.inode = None, 0, None
-        self.turn = ''
+        self.reset()
         self.panel = Panel(detail='等待新任务')
-        self.finished = 0
 
     async def candidates(self,server,thread=None,exclude=None):
         params = {'cwd':str(self.workspace),'currentAccountOnly':True,'useStateDbOnly':True,
                   'archived':False,'limit':30,'sortKey':'updated_at','sourceKinds':['vscode','cli']}
-        if thread: params['includedThreadIds'] = [thread]
+        if thread: params.update(includedThreadIds=[thread],limit=1)
         if exclude: params['excludedThreadIds'] = [exclude]
         root = (Path(os.environ.get('CODEX_HOME', Path.home()/'.codex'))/'sessions').resolve()
         matches=[]
@@ -261,6 +382,8 @@ class Desktop:
 
     def reset(self,thread=None,path=None):
         self.thread,self.path,self.pos,self.inode=thread,path,0,None
+        self.partial=b''
+        self.validated=True
         self.ambiguous=False
         self.panel=Panel(detail='等待新任务' if thread else '请在 Mac 打开对话')
         self.turn=''
@@ -283,10 +406,11 @@ class Desktop:
         if ambiguous and not self.ambiguous:
             print('此项目有多条对话。请在目标 Codex 对话里运行“绑定当前对话.command”。')
         self.ambiguous=ambiguous
+        self.validated=True
 
     @property
     def voice_target(self):
-        return None if self.ambiguous else self.thread
+        return None if self.ambiguous or not self.validated else self.thread
 
     async def enqueue(self,server,target,text,connected):
         # Capture at the first audio packet, then re-check account, project and
@@ -321,26 +445,32 @@ class Desktop:
             elif kind=='item_completed':
                 self.panel.detail='桌面 · '+stage((event.get('item') or {}).get('type'))
 
-    def poll(self):
-        if not self.path: return
-        info=self.path.stat()
-        if self.inode!=info.st_ino or info.st_size<self.pos:
-            self.pos,self.inode=0,info.st_ino
+    def pending_read(self):
+        if self.path and self.validated:
+            info=self.path.stat()
+            if self.inode!=info.st_ino or info.st_size!=self.pos:
+                return self.path,self.inode,self.pos,self.partial
+
+    def accept(self,result):
+        self.inode,self.pos,self.partial,reset,events=result
+        if reset:
             self.panel=Panel(detail='等待新任务')
             self.turn=''
-        if info.st_size==self.pos:return
-        with self.path.open('rb') as f:
-            f.seek(self.pos)
-            for line in f:
-                if not line.endswith(b'\n'): break
-                self.pos+=len(line)
-                if b'"event_msg"' not in line[:160]: continue
-                if not any(t in line[:260] for t in (b'"task_started"',b'"task_complete"',b'"turn_aborted"',b'"task_failed"',b'"item_completed"')):continue
-                try: event=json.loads(line)
-                except ValueError: continue
-                if event.get('type')=='event_msg':self.apply(event.get('payload') or {})
+            self.finished=0
+        for event in events:self.apply(event)
+
+    def poll(self):
+        if args:=self.pending_read():
+            self.accept(read_activity(*args))
+
+    async def poll_async(self):
+        if args:=self.pending_read():
+            result=await asyncio.to_thread(read_activity,*args)
+            if self.validated and args[:3]==(self.path,self.inode,self.pos):
+                self.accept(result)
 
     def current(self):
+        if not self.validated:return Panel(detail='等待新任务')
         if self.panel.phase in (DONE,STOP,FAILED) and time.time()-self.finished>25:
             return Panel(detail='等待新任务')
         return self.panel

@@ -1,4 +1,4 @@
-"""Codex Buddy 0.9.2 · one Mac, one bonded BLE device, one selected workspace."""
+"""Codex Buddy 0.9.3 · one Mac, one bonded BLE device, one selected workspace."""
 import argparse
 import asyncio
 import contextlib
@@ -15,7 +15,7 @@ from pathlib import Path
 from bleak import BleakClient, BleakScanner
 from pad_link import Pad
 import weather
-from codex_link import Desktop, Server, TargetUnavailable, Voice, clean
+from codex_link import Desktop, OnDemandServer, Server, TargetUnavailable, Voice, clean
 from wire import (Panel, Quota, Recording, SCREEN, SERVICE, VOICE, NAVIGATION,
                   IDLE, WORK, WAIT, DONE, SENT, ASR, ERROR, limits)
 
@@ -130,18 +130,25 @@ async def pair():
 class Buddy:
     def __init__(self, workspace, thread=None, test=False, separate=False, bindings=None):
         self.test = test
-        self.server = Server(self.event)
+        # Only a turn executed by this bridge needs a persistent approval channel.
+        self.persistent = test or separate
+        self.server = Server(self.event) if self.persistent else OnDemandServer(self.event)
         self.desktop = Desktop(workspace,thread)
         self.voice = Voice(workspace,self.changed,test)
         self.projects=[(workspace.name,workspace,None)]
         self.index=0
         self.sessions={0:(self.desktop,self.voice)}
-        self.server.approval_allowed=lambda p: bool(not test and any(v.thread and
-            p.get('threadId')==v.thread and p.get('turnId')==v.turn and
-            not v.ended.is_set() for _,v in self.sessions.values()))
+        if self.persistent:
+            self.server.approval_allowed=lambda p: bool(not test and any(v.thread and
+                p.get('threadId')==v.thread and p.get('turnId')==v.turn and
+                not v.ended.is_set() for _,v in self.sessions.values()))
         self.pad=Pad()
         self.pad_available=False
+        self.pad_task=None
+        self.projects_loaded=False
+        self.queue_checked=False
         self.project_refresh=asyncio.Event()
+        self.activity_refresh=asyncio.Event()
         self.switching=False
         self.last_seq=None
         self.separate=separate
@@ -174,7 +181,7 @@ class Buddy:
     def event(self,method,p):
         if method in ('buddy/wait','buddy/continue'):
             self.pad.pause(method=='buddy/wait')
-        if method=='account/rateLimits/updated': self.refresh.set()
+        if method=='account/rateLimits/updated' and self.persistent: self.refresh.set()
         if method=='turn/started' and self.voice.thread and p.get('threadId')==self.voice.thread:
             if self.overlay and self.overlay.phase==SENT:self.overlay=None
         for _,v in list(self.sessions.values()):
@@ -191,7 +198,7 @@ class Buddy:
         else:
             state=self.desktop.current()
         available=not self.binding_error and (self.separate or bool(self.desktop.voice_target))
-        if not available and self.overlay is None and not self.test and state.phase==IDLE:
+        if not available and self.overlay is None and not self.test and state.phase==IDLE and self.desktop.validated:
             need_pin=self.binding_error or self.desktop.ambiguous or self.desktop.pinned
             state=Panel(detail='请在 Mac 绑定对话' if need_pin else '请在 Mac 打开对话')
         percent,minutes=self.quota.display(time.time())
@@ -227,6 +234,7 @@ class Buddy:
                 if not cursor:break
         except (RuntimeError,TimeoutError,OSError,KeyError):
             print('部分项目不可用，已保留当前工作目录。')
+        else:self.projects_loaded=True
         print('可切换项目',len(self.projects))
 
     def project_packet(self,seq):
@@ -258,7 +266,9 @@ class Buddy:
             v.project_id=project_id
             self.sessions[self.index]=(Desktop(workspace,self.bindings.get(workspace)),v)
         self.desktop,self.voice=self.sessions[self.index]
-        self.desktop.reset()
+        # Retain the read cursor, but hide the cached status and disable the
+        # microphone until this project and account have been checked again.
+        self.desktop.validated=False
         self.switching=self.link is not None
         self.overlay=None
         self.rec.clear()
@@ -312,14 +322,14 @@ class Buddy:
             self.refresh.clear()
             try:
                 value=limits(await self.server.call('account/rateLimits/read',{}))
-            except (RuntimeError,ConnectionError,TimeoutError):
+            except (RuntimeError,OSError):
                 value=Quota()
             if value!=self.quota:
                 self.quota=value
                 print('剩余额度',value.percent if value.percent>=0 else '暂不可用',
                       '重置时间',time.strftime('%m-%d %H:%M',time.localtime(value.resets_at)) if value.resets_at else '--')
                 self.changed()
-            delay=180 if value.percent>=0 else 30
+            delay=180 if value.percent>=0 else 60
             if value.resets_at:delay=min(delay,max(1,value.resets_at-time.time()+1))
             await asyncio.sleep(min(delay,8))
             with contextlib.suppress(TimeoutError):
@@ -327,41 +337,64 @@ class Buddy:
 
     async def watch_desktop(self):
         while True:
+            self.project_refresh.clear()
+            desk=self.desktop
+            if self.busy or self.rec.stream is not None:
+                await asyncio.sleep(1)
+                continue
+            if self.switching or not desk.validated:
+                # A fast series of swipes only needs a lookup for the final project.
+                await asyncio.sleep(.18)
+                if self.project_refresh.is_set():continue
             try:
-                self.project_refresh.clear()
-                desk=self.desktop
-                if not self.busy and self.rec.stream is None:
-                    await desk.select(self.server,self.voice.thread)
-                if desk is self.desktop:
-                    desk.poll()
-                    self.changed()
-            except (RuntimeError,ConnectionError,TimeoutError,OSError):
+                await desk.select(self.server,self.voice.thread)
+                if desk.pinned and desk.thread and not self.persistent and not self.queue_checked:
+                    desk.validated=False
+                    target=desk.thread
+                    await self.server.call('thread/queue/list',{'threadId':target,'limit':1})
+                    self.queue_checked=True
+                    if desk is self.desktop and target==desk.thread and not self.project_refresh.is_set():
+                        desk.validated=True
+                if desk is self.desktop:self.activity_refresh.set()
+            except (RuntimeError,OSError):
                 desk.reset()
                 print('桌面状态暂时不可用，将重试。')
                 self.changed()
-            with contextlib.suppress(TimeoutError):await asyncio.wait_for(self.project_refresh.wait(),12)
+            # Voice submissions always do their own fresh validation in enqueue().
+            delay=180 if desk.pinned and desk.thread else 45
+            with contextlib.suppress(TimeoutError):await asyncio.wait_for(self.project_refresh.wait(),delay)
+
+    async def watch_activity(self):
+        while True:
+            self.activity_refresh.clear()
+            desk=self.desktop
+            try:
+                await desk.poll_async()
+            except OSError:
+                if desk is self.desktop:
+                    desk.reset()
+                    self.project_refresh.set()
+            if desk is self.desktop:self.changed()
+            delay=.4 if desk.panel.phase==WORK else 1
+            with contextlib.suppress(TimeoutError):await asyncio.wait_for(self.activity_refresh.wait(),delay)
 
     async def heartbeat(self):
-        last=0
+        last=time.monotonic()
         prior=None
         while True:
             self.check_binding()
             if self.link and self.pad_available and prior!=(self.link,self.pad.state):
                 self.outbox.put_nowait((-2,bytes([77,self.pad.state])))
                 prior=(self.link,self.pad.state)
-            if not self.test:
-                try:self.desktop.poll()
-                except OSError:
-                    self.desktop.reset()
             if self.rec.stream is not None and time.monotonic()-self.rec.last>4:
                 self.rec.clear()
             if not self.busy and self.overlay and time.monotonic()>self.error_until:
                 self.overlay=None
             self.changed()
-            if self.link and time.monotonic()-last>3 and self.outbox.empty():
+            if self.link and time.monotonic()-last>6 and self.outbox.empty():
                 self.outbox.put_nowait((0,self.panel()))
                 last=time.monotonic()
-            await asyncio.sleep(.4)
+            await asyncio.sleep(.4 if self.rec.stream is not None or self.pad.active else 1)
 
     async def write(self,link,data):
         async with self.lock:
@@ -418,7 +451,10 @@ class Buddy:
     def receive(self,client,data):
         if self.link is not client:return
         if data and data[0]==77:
-            if self.pad_available and not self.test:self.pad.receive(data)
+            if self.pad_available and not self.test:
+                self.pad.receive(data)
+                if self.pad.active and (self.pad_task is None or self.pad_task.done()):
+                    self.pad_task=self.spawn(self.pad.run(while_active=True))
             return
         if len(data)==3 and data[0]==80 and data[2] in (0,1):
             self.switch(data[1],1 if data[2] else -1)
@@ -495,7 +531,7 @@ class Buddy:
 
     async def connect(self):
         addr=PAIR.read_text().strip()
-        device=await BleakScanner.find_device_by_address(addr,timeout=8)
+        device=await BleakScanner.find_device_by_address(addr,timeout=8,service_uuids=[SERVICE,NAVIGATION])
         if not device:raise ConnectionError('未找到已绑定的圆屏')
         offline=asyncio.Event()
         async with BleakClient(device,disconnected_callback=lambda _:offline.set(),timeout=18) as link:
@@ -505,6 +541,8 @@ class Buddy:
             print('本机电量',status.get('bat',-1),'充电',status.get('chg',0),'USB',status.get('usb',0))
             self.initial_chimes=status['chimes']
             self.initial_played=status['played']
+            if not self.projects_loaded:
+                await self.load_projects()
             self.last_seq=None
             self.switching=False
             self.rec.clear()
@@ -513,22 +551,31 @@ class Buddy:
             await link.start_notify(VOICE,lambda _,data:self.receive(link,data))
             self.pad.reset()
             self.pad_available='ps' in status and not self.test
+            if not self.test:self.desktop.validated=False
             self.link=link
             self.outbox.put_nowait((-1,self.project_packet(0)))
             self.ready=bool(status['mic']) and self.speech_ok
             self.changed()
             jobs=[asyncio.create_task(self.sender(link)),asyncio.create_task(offline.wait())]
-            if self.test: jobs.append(asyncio.create_task(self.exercise()))
-            elif 'wx' in status and os.getenv('ROUNDOS_WEATHER','1')!='0':
-                jobs.append(asyncio.create_task(weather.sync(self,link)))
+            jobs.append(asyncio.create_task(self.heartbeat()))
+            if self.test:
+                jobs.append(asyncio.create_task(self.exercise()))
+            else:
+                jobs.extend(asyncio.create_task(coro) for coro in (
+                    self.quota_loop(),self.watch_desktop(),self.watch_activity()))
+                if 'wx' in status and os.getenv('ROUNDOS_WEATHER','1')!='0':
+                    jobs.append(asyncio.create_task(weather.sync(self,link)))
             try:
                 done,_=await asyncio.wait(jobs,return_when=asyncio.FIRST_COMPLETED)
                 for task in done:task.result()
                 if self.test and not self.done.is_set():raise ConnectionError('实机中途断开')
             finally:
                 self.link=None
+                self.ready=False
                 self.pad.reset()
                 self.rec.clear()
+                self.desktop.validated=False
+                if not self.test:self.quota=Quota()
                 for task in jobs:task.cancel()
                 await asyncio.gather(*jobs,return_exceptions=True)
 
@@ -539,44 +586,47 @@ class Buddy:
             self.speech_ok=await check.wait()==0
         if not self.speech_ok:print('请安装 Mac 简体中文语音资源。仅启用状态同步。')
         try:
-            await self.server.start()
-            if self.desktop.pinned:
+            if self.persistent:await self.server.start()
+            if self.desktop.pinned and (remember or self.persistent):
                 await self.desktop.select(self.server)
                 if not self.desktop.thread:
                     raise SystemExit('指定对话不属于此项目或当前账号，或已归档。未改用其他对话。')
                 try:await self.server.call('thread/queue/list',{'threadId':self.desktop.thread,'limit':1})
                 except (RuntimeError,TimeoutError,ConnectionError):
                     raise SystemExit('无法访问对话队列，请检查 Codex CLI 版本和登录状态。')
+                self.queue_checked=True
                 if remember:
                     save_target(self.desktop.workspace,self.desktop.thread)
                     self.binding_version=self.target_version()
             if not PAIR.exists():await pair()
-            if not self.test:self.spawn(self.pad.run())
-            self.spawn(self.quota_loop())
-            await self.load_projects()
-            self.spawn(self.heartbeat())
-            if not self.test:self.spawn(self.watch_desktop())
-            else:
+            if self.test:
+                self.spawn(self.quota_loop())
                 for _ in range(100):
                     if self.quota.percent>=0:break
                     await asyncio.sleep(.2)
                 if self.quota.percent<0:raise RuntimeError('无法读取测试额度')
-            while not self.server.closed.is_set():
+            retry=3
+            while not self.persistent or not self.server.closed.is_set():
                 try:
-                    connection=asyncio.create_task(self.connect())
-                    closed=asyncio.create_task(self.server.closed.wait())
-                    try:
-                        done,_=await asyncio.wait([connection,closed],return_when=asyncio.FIRST_COMPLETED)
-                        for task in done:task.result()
-                    finally:
-                        connection.cancel()
-                        closed.cancel()
-                        await asyncio.gather(connection,closed,return_exceptions=True)
+                    if not self.persistent:
+                        await self.connect()
+                    else:
+                        connection=asyncio.create_task(self.connect())
+                        closed=asyncio.create_task(self.server.closed.wait())
+                        try:
+                            done,_=await asyncio.wait([connection,closed],return_when=asyncio.FIRST_COMPLETED)
+                            for task in done:task.result()
+                        finally:
+                            connection.cancel()
+                            closed.cancel()
+                            await asyncio.gather(connection,closed,return_exceptions=True)
                     if self.test:return
+                    retry=3
                 except Exception as exc:
                     if self.test:raise
                     print('等待圆屏重新连接',type(exc).__name__)
-                await asyncio.sleep(3)
+                await asyncio.sleep(retry)
+                retry=min(retry*2,24)
             raise ConnectionError('Codex 已断开，请重新启动。')
         finally:
             for task in self.pending:task.cancel()

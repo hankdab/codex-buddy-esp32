@@ -2,7 +2,7 @@
 
 在微雪 **ESP32-S3-Touch-AMOLED-1.75C** 上养一只会报进度的桌宠。按住它说出下一步，松手发给 Mac 上的 Codex。两根手指静按一下，圆屏还能当触控板。
 
-[下载 v0.9.2](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.2) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
+[下载 v0.9.3](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.3) · [36 秒演示视频](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.3/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
 
 ![Codex Buddy 在雪景里显示桌宠、项目与进度](docs/cover.png)
 
@@ -14,13 +14,13 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| [首次安装 · 完整固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-0.9.2-1.75C-full.bin) | 写入地址 `0x0`，包含引导程序、分区表和应用 |
-| [旧版升级 · 应用固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-0.9.2-1.75C-app-0x200000.bin) | 仅适用于已有本项目 0.9.0 分区表的 32 MB 圆屏，写入地址 `0x200000` |
-| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-Mac-0.9.2.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
-| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
-| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.2/SHA256SUMS.txt) | 核对下载文件 |
+| [首次安装 · 完整固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.3/CodexBuddy-0.9.2-1.75C-full.bin) | 写入地址 `0x0`，包含引导程序、分区表和应用 |
+| [旧版升级 · 应用固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.3/CodexBuddy-0.9.2-1.75C-app-0x200000.bin) | 仅适用于已有本项目 0.9.0 分区表的 32 MB 圆屏，写入地址 `0x200000` |
+| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.3/CodexBuddy-Mac-0.9.3.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
+| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.3/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
+| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.3/SHA256SUMS.txt) | 核对下载文件 |
 
-**v0.9.2 新增额度重置倒计时。** 需要同时更新圆屏固件和 Mac 助手。两种 BIN 只选一种，刷入前请先备份。用过自定义形象的用户请用新版工具重新生成固件。[查看升级步骤](docs/USAGE.md)
+**v0.9.3 优化了 Mac 助手的后台开销。已用 0.9.2 固件的圆屏无需重刷。** 切回项目时，助手会从上次的位置继续读取任务进度。蓝牙断开后暂停同步，双指进入触控板时才启动 RoundPad。首次安装或从更早的固件升级，请先备份并按需选择一份 BIN。[查看升级步骤](docs/USAGE.md)
 
 ### 第一次连接
 
@@ -41,7 +41,7 @@
 ![工作、录音、完成三个界面示例](output/codex/preview.png)
 
 - 外圈和左侧百分比显示剩余额度。若有多个有效额度窗口，显示剩余比例更低的一个。右侧为开发板电量。
-- 使用 0.9.2 固件和助手时，百分比前的时间为该额度的重置倒计时。按天、小时、分钟向上取整，例如剩 5 天 21 小时显示 `6d`，剩 5 天显示 `5d`。未返回重置时间时只显示百分比。0.9.0 固件显示固定周期。
+- 使用 0.9.2 固件和 0.9.2 或更新的助手时，百分比前的时间为该额度的重置倒计时。按天、小时、分钟向上取整，例如剩 5 天 21 小时显示 `6d`，剩 5 天显示 `5d`。未返回重置时间时只显示百分比。0.9.0 固件显示固定周期。
 - “开发板 1/46”表示当前项目叫“开发板”，在本次读取的 46 个项目中排第 1。项目数随 Mac 上的工作区而变化。
 - 下方显示当前阶段和用时，有明确步骤时显示已完成步数。任务成功结束可播放提示音，静音和音量在设备设置中调整。
 
