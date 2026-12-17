@@ -106,9 +106,9 @@ function Face({mode,kind=0,t=8,frame}){
  return svg(466,466,h('circle',{cx:233,cy:233,r:233,fill:bg}),h(Ring,{value:81}),
  move(159,63,sprites.codex),label(220,137,'6d  81%',20,ice,650,'end'),
  h('g',{},box(232,120,2,18,1,'#364049'),move(246,115,h([BatteryMedium,BatteryCharging,BatteryLow][mode],{size:28,color:['#e6ebf3','#87ef96','#ffb159'][mode],strokeWidth:2})),label(281,137,['68%','69%','18%'][mode],20,['#e6ebf3','#87ef96','#ffb159'][mode],600,'start')),
- sky(kind,t),move(147,153,h("g",{transform:"scale(.896)"},sprites[pet])),label(233,375,s?'':'开发板   1/46',20,'#a2b1c6',500),
- label(233,397,['修改文件   2 / 5','','已完成'][mode],21,'#e5edf7',550),
- box(141,406,s?0:184,5,2,'#1c2732'),box(141,406,[74,0,184][mode],5,2,color),
+ sky(kind,t),move(147,153,h("g",{transform:"scale(.896)"},sprites[pet])),label(233,366,s?'':'开发板 · 蓝牙连接',22,'#abbcd2',500),
+ label(233,398,['修改文件  2 / 5','','已完成'][mode],28,'#f4f8ff',650),
+ box(141,408,s?0:184,5,2,'#1c2732'),box(141,408,[74,0,184][mode],5,2,color),
  h('g',{id:'wave',opacity:s?1:0},...range(11).map(i=>{const v=[6,13,17,28,18,37,24,29,12,16,7][i];return box(170+i*12,381-v/2,6,v,3,'#ff686f')})),box(204,436,58,5,2.5,'#96a3b4'));
 }
 const faces=[0,1,2].map((mode,i)=>move(15+i*489,13,h(Face,{mode,kind:[3,1,4][mode]})));
@@ -119,7 +119,7 @@ fs.writeFileSync(path.join(out,'touchpad.png'),renderSvg(svg(466,466,h('circle',
  h(Ring,{value:81}),box(164,67,138,42,21,'#133c3c'),label(233,96,'触控板',22,ice),
  label(220,137,'6d  81%',20,ice,650,'end'),box(232,120,2,18,1,'#364049'),
  move(246,115,h(BatteryMedium,{size:28,color:'#e6ebf3',strokeWidth:2})),label(281,137,'68%',20,'#e6ebf3',580,'start'),
- move(137,146,sprites.pad),label(233,380,'双指长按退出',22,'#e5edf7'))).asPng());
+ move(137,146,sprites.pad),label(233,385,'双指长按退出',28,'#f4f8ff',650))).asPng());
 const html=fs.readFileSync(path.join(__dirname,'template.html'),'utf8');
 const frameSvg=Object.fromEntries(Object.entries(sprites).map(([k,v])=>[k,render(v)]));
 fs.writeFileSync(path.join(out,'preview.html'),html.replace('/*SPRITES*/',JSON.stringify(frameSvg)).replace('/*SKIES*/',JSON.stringify({frames:weather.frames,sprites:Object.fromEntries(Object.entries(weather.sprites).map(([key,{w,h,uri}])=>[key,{w,h,uri}]))})).replace('<!--FACE-->',render(h(Face,{mode:0}))));

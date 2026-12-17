@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import json
 import os
+import sqlite3
 import time
 import uuid
 import zlib
@@ -46,7 +47,7 @@ class Server:
             'codex','app-server','--stdio', env=env, stdin=-1,stdout=-1,stderr=-3,
             limit=32 * 1024 * 1024)
         self.reader = asyncio.create_task(self.read())
-        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.3'},
+        await self.call('initialize', {'clientInfo':{'name':'round_buddy','version':'0.9.4'},
                                      'capabilities':{'experimentalApi':True}})
         self.write({'method':'initialized','params':{}})
 
@@ -276,6 +277,75 @@ class TargetUnavailable(Exception):
     """No eligible local chat for this recording. Never redirect its text."""
 
 
+class DesktopRoute:
+    """Read only the active owner's last main-window route, without scanning history."""
+    def __init__(self):
+        home = Path(os.environ.get('CODEX_HOME', Path.home()/'.codex'))
+        self.path = (home/'.codex-global-state.sqlite').resolve()
+        self.wal = self.path.with_name(self.path.name+'-wal')
+        self.version = self.cached = None
+
+    def read(self):
+        # One short read transaction keeps the owner and route in the same snapshot.
+        # Never wait behind desktop writes on the audio path.
+        def setting(db, scope, key):
+            row = db.execute('SELECT value FROM settings WHERE scope=? AND key=?',
+                             (scope, key)).fetchone()
+            return json.loads(row[0]) if row else None
+
+        try:
+            with contextlib.closing(sqlite3.connect(self.path.as_uri()+'?mode=ro',
+                                                   uri=True, timeout=0)) as db:
+                db.execute('BEGIN')
+                owner = setting(db, 'global', 'electron-renderer-content-owner')
+                if not isinstance(owner, str) or not owner:
+                    return None
+                page = setting(db, 'electron-owner-atoms:'+owner, 'desktop-last-route-v1')
+            route = page.get('route') if isinstance(page, dict) else None
+            if isinstance(route, str) and route.startswith('/local/'):
+                thread = str(uuid.UUID(route[7:]))
+                if route == '/local/'+thread:
+                    return thread
+        except (ValueError, TypeError, RecursionError):
+            pass
+        return None
+
+    def poll(self):
+        def stamp(path):
+            try:
+                info = path.stat()
+                return info.st_ino, info.st_mtime_ns, info.st_size
+            except FileNotFoundError:
+                return None
+
+        version = stamp(self.path), stamp(self.wal)
+        if version != self.version:
+            self.cached = self.read() if version[0] else None
+            self.version = version
+        return self.cached
+
+    def matches(self, thread):
+        try:
+            return bool(thread) and self.read() == thread
+        except (sqlite3.Error, OSError):
+            return False
+
+
+async def local_thread(server, thread):
+    """Find a specific local chat without using recency to infer the selection."""
+    page = await server.call('thread/list', {'currentAccountOnly': True, 'archived': False,
+        'includedThreadIds': [thread], 'limit': 1, 'useStateDbOnly': True,
+        'sourceKinds': ['vscode', 'cli']})
+    rows = page.get('data', [])
+    if len(rows) != 1 or rows[0].get('id') != thread or not rows[0].get('cwd'):
+        raise TargetUnavailable
+    item = rows[0]
+    workspace = Path(item['cwd']).resolve()
+    if not workspace.is_dir() or workspace in (Path('/'), Path.home()):
+        raise TargetUnavailable
+    return workspace, item
+
+
 BLOCK = 64 * 1024
 EVENT_KINDS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"',
                b'"task_failed"', b'"item_completed"')
@@ -357,23 +427,26 @@ class Desktop:
         self.reset()
         self.panel = Panel(detail='等待新任务')
 
+    def candidate(self,t):
+        if t.get('source') not in ('cli','vscode') or t.get('canAcceptDirectInput') is False:return
+        if t.get('parentThreadId') or t.get('attachedToThreadId') or t.get('ephemeral') or t.get('archived'):return
+        if not t.get('cwd') or Path(t['cwd']).resolve()!=self.workspace:return
+        root = (Path(os.environ.get('CODEX_HOME', Path.home()/'.codex'))/'sessions').resolve()
+        path = Path(t.get('path') or '').resolve()
+        if not path.is_relative_to(root) or not path.name.endswith(t['id']+'.jsonl') or not path.is_file():return
+        return t['id'],path,clean(t.get('name') or '').replace('\n',' ')
+
     async def candidates(self,server,thread=None,exclude=None):
         params = {'cwd':str(self.workspace),'currentAccountOnly':True,'useStateDbOnly':True,
                   'archived':False,'limit':30,'sortKey':'updated_at','sourceKinds':['vscode','cli']}
         if thread: params.update(includedThreadIds=[thread],limit=1)
         if exclude: params['excludedThreadIds'] = [exclude]
-        root = (Path(os.environ.get('CODEX_HOME', Path.home()/'.codex'))/'sessions').resolve()
         matches=[]
         while True:
             result=await server.call('thread/list',params)
             for t in result.get('data',[]):
                 if t['id']==exclude or (thread and t['id']!=thread):continue
-                if t.get('source') not in ('cli','vscode') or t.get('canAcceptDirectInput') is False:continue
-                if t.get('parentThreadId') or t.get('attachedToThreadId') or t.get('ephemeral'):continue
-                if not t.get('cwd') or Path(t['cwd']).resolve()!=self.workspace:continue
-                path = Path(t.get('path') or '').resolve()
-                if not path.is_relative_to(root) or not path.name.endswith(t['id']+'.jsonl') or not path.is_file():continue
-                matches.append((t['id'],path,clean(t.get('name') or '').replace('\n',' ')))
+                if match:=self.candidate(t):matches.append(match)
             cursor=result.get('nextCursor')
             if thread or len(matches)>=2 or not cursor:break
             if cursor==params.get('cursor'):raise RuntimeError('对话列表未更新')

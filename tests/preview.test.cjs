@@ -7,7 +7,7 @@ const bar=widget(),bg=widget(),q=widget(),project=widget(),status=widget(),pet=w
 pet.firstElementChild={};bar.previousElementSibling=bg;wave.children=Array.from({length:11},widget);
 const face={getBoundingClientRect:()=>({top:0,left:0}),clientWidth:466,clientHeight:466,
  setPointerCapture(){},querySelector:q=>q==="#weather"?sky:wave,querySelectorAll:q=>q.includes('translate')?[tab,pet]:q.includes('text')?[globalQuota,project,status]:[bg,bar]};
-const globalQuota=q,buttons=Array.from({length:4},widget);
+const globalQuota=q,buttons=Array.from({length:5},widget);
 let timer;
 const c=vm.createContext({document:{querySelector:()=>face,querySelectorAll:q=>q.includes("#sky")?choices:buttons},
  matchMedia:()=>({matches:true}),setTimeout:f=>{timer=f;return 1},clearTimeout:()=>{timer=null}});
@@ -21,7 +21,10 @@ function gesture(x,y,toX,toY){
  if(toX!==undefined)face.onpointermove({clientX:toX,clientY:toY});
  face.onpointerup({type:'pointerup'});
 }
-assert.match(project.textContent,/1\/3/);
+assert.equal(project.textContent,'开发板 · 蓝牙连接');
+buttons[4].onclick();assert.equal(status.textContent,'请在 Mac 打开对话');
+assert.equal(project.textContent,'');assert.equal(bar.attr.width,0);
+buttons[1].onclick();
 gesture(233,250,233,120);assert.match(project.textContent,/2\/3/);
 gesture(233,150,233,240);assert.match(project.textContent,/1\/3/);
 assert.ok(!html.includes('ChatGPT')&&!html.includes('>Dot<'));

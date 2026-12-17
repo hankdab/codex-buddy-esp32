@@ -9,6 +9,7 @@
 #include <string.h>
 
 LV_FONT_DECLARE(ui_font);
+LV_FONT_DECLARE(buddy_status);
 extern const lv_image_dsc_t buddy_sprites[];
 static lv_obj_t *ring,*quota,*activity,*power,*project,*bar,*fill,*pet,*brand,*wave[11];
 static lv_obj_t *sky;
@@ -148,9 +149,9 @@ void buddy_screen(lv_obj_t *root,lv_event_cb_t back,int home){
     lv_obj_set_style_bg_opa(sky,LV_OPA_TRANSP,0);
     lv_obj_add_event_cb(sky,draw_weather,LV_EVENT_DRAW_MAIN,NULL);
     pet=art(root,pet_pos[0][0],pet_pos[0][1],0);
-    project=text(root,347,238,&ui_font,0xa2b1c6);
-    activity=text(root,374,226,&ui_font,0xf6f8ff);
-    bar=shape(root,141,406,184,5,2,0x1c2732);fill=shape(bar,0,0,48,5,2,mint);
+    project=text(root,336,264,&ui_font,0xabbcd2);
+    activity=text(root,372,258,&buddy_status,0xf4f8ff);
+    bar=shape(root,141,408,184,5,2,0x1c2732);fill=shape(bar,0,0,48,5,2,mint);
     for(int i=0;i<11;i++){
         wave[i]=shape(root,170+i*12,379,6,5,3,0xff686f);
         lv_obj_add_flag(wave[i],LV_OBJ_FLAG_HIDDEN);
@@ -173,6 +174,22 @@ void buddy_screen(lv_obj_t *root,lv_event_cb_t back,int home){
     shape(home_btn,28,8,58,5,3,0x85929e);
     lv_obj_move_to_index(ring,-1);
 }
+// At the bottom of the dial the ring narrows quickly. Longer prompts
+// get a single, wider line above the arc. Keep room for descenders and the bar.
+static int status_width(const char *s){
+    lv_point_t size;
+    lv_text_get_size(&size,s,&buddy_status,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+static void caption(const char *name,const char *message){
+    bool two_lines=*name&&*message&&status_width(message)<=220;
+    int y=two_lines?372:359;
+    if(lv_obj_get_y(activity)!=y)lv_obj_set_y(activity,y);
+    int project_y=*message?336:348;
+    if(lv_obj_get_y(project)!=project_y)lv_obj_set_y(project,project_y);
+    title(project,(two_lines||!*message)?name:"");
+    title(activity,message);
+}
 void buddy_refresh(void){
 
     static const char *phases[]={"","","等待确认","已完成","任务失败","已中止","","",""};
@@ -188,9 +205,6 @@ void buddy_refresh(void){
         visible(brand,!pad.on);visible(pet,!pad.on);visible(project,!pad.on);visible(home_btn,!pad.on);
     }
     update_weather(pad.on||!s.linked?0:s.weather,ms);
-    title(project,s.linked&&!s.recording?s.project:"");
-    int activity_y=!pad.on&&s.project[0]?374:355;
-    if(lv_obj_get_y(activity)!=activity_y)lv_obj_set_y(activity,activity_y);
     battery_t battery=battery_snapshot();
     uint32_t power_color=0xe6ebf3;
     if(!battery.present)title(power,battery.usb?LV_SYMBOL_USB " USB":"--");
@@ -224,7 +238,7 @@ void buddy_refresh(void){
     if(pad.on){
         lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);
         for(int i=0;i<11;i++)lv_obj_add_flag(wave[i],LV_OBJ_FLAG_HIDDEN);
-        title(activity,s.pad_status==1?"双指长按退出":s.pad_status==2?"请在 Mac 授权":s.pad_status==3?"请在 Mac 确认":"请检查 Mac 助手");
+        caption("",s.pad_status==1?"双指长按退出":s.pad_status==2?"请在 Mac 授权":s.pad_status==3?"请在 Mac 确认":"请检查 Mac 助手");
         return;
     }
     for(int i=0;i<11;i++){
@@ -250,20 +264,27 @@ void buddy_refresh(void){
     int width=0,x=0;
     a[0]=0;
     if(!s.linked)snprintf(a,sizeof(a),"未连接 Mac");
-    else if(s.recording){title(activity,"");lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);return;}
+    else if(s.recording){caption("","");lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);return;}
     else if(ms<s.notice_until)snprintf(a,sizeof(a),"%s",s.notice);
     else{
         const char *name=strstr(s.detail," · ");
         name=name?name+strlen(" · "):s.detail;
-        if(s.phase==B_WORK&&s.total)snprintf(a,sizeof(a),"%s  %d / %d",name,s.done,s.total);
-        else if(s.phase==B_WORK)snprintf(a,sizeof(a),"%s  %02lu:%02lu",name,(unsigned long)secs/60,(unsigned long)secs%60);
+        if(s.phase==B_WORK&&s.total){
+            snprintf(a,sizeof(a),"%s  %d / %d",name,s.done,s.total);
+            if(status_width(a)>220)snprintf(a,sizeof(a),"%s  %d%%",name,100*s.done/s.total);
+        }
+        else if(s.phase==B_WORK){
+            if(secs>=360000)snprintf(a,sizeof(a),"%s  %luh",name,(unsigned long)secs/3600);
+            else if(secs>=6000)snprintf(a,sizeof(a),"%s  %luh %lum",name,(unsigned long)secs/3600,(unsigned long)secs/60%60);
+            else snprintf(a,sizeof(a),"%s  %02lu:%02lu",name,(unsigned long)secs/60,(unsigned long)secs%60);
+        }
         else if(s.phase==B_ERROR||(s.phase==B_IDLE&&(!s.ready||strstr(s.detail,"配对码"))))snprintf(a,sizeof(a),"%s",s.detail);
         else snprintf(a,sizeof(a),"%s",phases[s.phase]);
         if(s.phase==B_DONE)width=184;
         else if(s.phase==B_WORK&&s.total)width=184*s.done/s.total;
         else if(working){width=54;x=abs((int)(ms/7%260)-130);}
     }
-    title(activity,a);
+    caption(s.linked&&strcmp(s.project," ")?s.project:"",a);
     if(width>0||working){
         lv_obj_remove_flag(bar,LV_OBJ_FLAG_HIDDEN);
         if(width>0){lv_obj_remove_flag(fill,LV_OBJ_FLAG_HIDDEN);lv_obj_set_width(fill,width);lv_obj_set_x(fill,x);}

@@ -96,7 +96,7 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
         char status[320],reset[8];
         LOCK();
         buddy_reset_tag(reset,state.linked && state.quota>=0 ? state.reset_minutes : 0);
-        int n=snprintf(status,sizeof(status),"{\"v\":2,\"linked\":%d,\"quota\":%d,\"phase\":%d,\"mic\":%d,\"speaker\":%d,\"chimes\":%lu,\"muted\":%d,\"volume\":%d,\"task\":%lu,\"ready\":%d,\"played\":%lu,\"build\":\"0.9.2\",\"reset\":\"%s\",\"bat\":%d,\"chg\":%d,\"usb\":%d,\"proj\":%d,\"pad\":%d,\"ps\":%d,\"wx\":%d}",
+        int n=snprintf(status,sizeof(status),"{\"v\":2,\"linked\":%d,\"quota\":%d,\"phase\":%d,\"mic\":%d,\"speaker\":%d,\"chimes\":%lu,\"muted\":%d,\"volume\":%d,\"task\":%lu,\"ready\":%d,\"played\":%lu,\"build\":\"0.9.4\",\"reset\":\"%s\",\"bat\":%d,\"chg\":%d,\"usb\":%d,\"proj\":%d,\"pad\":%d,\"ps\":%d,\"wx\":%d}",
             state.linked,state.quota,state.phase,mic_ok,audio_ready,(unsigned long)tones,device_settings.muted,device_settings.volume,(unsigned long)state.task,state.ready,(unsigned long)completed_tones,reset,power.percent,power.charging,power.usb,project_index,pad_active,state.pad_status,state.weather);
         UNLOCK();
         if(n<0||n>=(int)sizeof(status))return BLE_ATT_ERR_INSUFFICIENT_RES;

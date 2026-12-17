@@ -1,10 +1,11 @@
-"""Codex Buddy 0.9.3 · one Mac, one bonded BLE device, one selected workspace."""
+"""Codex Buddy 0.9.4 · one Mac, one bonded BLE device, one selected conversation."""
 import argparse
 import asyncio
 import contextlib
 import fcntl
 import json
 import os
+import sqlite3
 import struct
 import tempfile
 import time
@@ -15,7 +16,8 @@ from pathlib import Path
 from bleak import BleakClient, BleakScanner
 from pad_link import Pad
 import weather
-from codex_link import Desktop, OnDemandServer, Server, TargetUnavailable, Voice, clean
+from codex_link import (Desktop, DesktopRoute, OnDemandServer, Server, TargetUnavailable,
+                        Voice, clean, local_thread)
 from wire import (Panel, Quota, Recording, SCREEN, SERVICE, VOICE, NAVIGATION,
                   IDLE, WORK, WAIT, DONE, SENT, ASR, ERROR, limits)
 
@@ -62,12 +64,7 @@ async def bind_current():
     server=Server(lambda *_:None)
     try:
         await server.start()
-        page=await server.call('thread/list',{'currentAccountOnly':True,'archived':False,
-            'includedThreadIds':[thread],'useStateDbOnly':True,'sourceKinds':['vscode','cli']})
-        item=next((t for t in page['data'] if t['id']==thread),None)
-        if not item or not item.get('cwd'):raise TargetUnavailable
-        workspace=Path(item['cwd']).resolve()
-        if not workspace.is_dir() or workspace in (Path('/'),Path.home()):raise TargetUnavailable
+        workspace,item=await local_thread(server,thread)
         if not await Desktop(workspace).candidates(server,thread):raise TargetUnavailable
         await server.call('thread/queue/list',{'threadId':thread,'limit':1})
         save_target(workspace,thread)
@@ -127,8 +124,51 @@ async def pair():
         print('已绑定这块圆屏。')
 
 
+def short_label(text,limit):
+    text=' '.join(clean(text).split())
+    width=0
+    for i,c in enumerate(text):
+        width+=1 if c.isascii() else 2
+        if width>limit:return text[:i]+'…'
+    return text
+
+
+# Pixel advances of printable ASCII in the dial's Noto Sans SC Medium 22.
+# A full-width character, the separator dot and the ellipsis each occupy 22 px.
+ASCII_WIDTHS = (
+    5,8,11,13,13,21,16,7,8,8,11,13,7,8,7,9,13,13,13,13,13,13,13,13,13,13,7,7,13,13,13,11,
+    21,14,15,14,15,13,12,15,16,7,12,15,12,18,16,17,14,17,14,13,13,16,13,20,13,12,13,8,9,8,13,12,
+    14,13,14,11,14,12,8,13,14,6,6,13,7,21,14,14,14,14,9,11,9,14,12,18,12,12,11,8,6,8,13)
+
+
+def conversation_label(project,title):
+    def width(c):
+        return ASCII_WIDTHS[ord(c)-32] if ' '<=c<='~' else 22
+
+    def fit(value,space):
+        if sum(map(width,value))<=space:return value
+        used=0
+        end=boundary=0
+        for i,c in enumerate(value):
+            if c==' ':boundary=i
+            used+=width(c)
+            if used>space:
+                # Prefer a complete word such as ESP32 to a partial one plus dots.
+                if boundary>end:return value[:boundary]
+                break
+            if used+22<=space:end=i+1
+        return value[:end].rstrip()+'…'
+
+    project=' '.join(clean(project).split())
+    title=' '.join(clean(title).split())
+    # Leave 32 px for " · " and 4 px margin inside the 264 px label.
+    project=fit(project,min(132,max(108,228-sum(map(width,title)))))
+    title=fit(title,228-sum(map(width,project)))
+    return project+' · '+title
+
+
 class Buddy:
-    def __init__(self, workspace, thread=None, test=False, separate=False, bindings=None):
+    def __init__(self, workspace, thread=None, test=False, separate=False, bindings=None, follow=False):
         self.test = test
         # Only a turn executed by this bridge needs a persistent approval channel.
         self.persistent = test or separate
@@ -157,6 +197,12 @@ class Buddy:
         self.binding_version=self.target_version()
         self.binding_error=False
         self.record_target=None
+        self.route=DesktopRoute() if follow and not self.persistent else None
+        self.following=bool(self.route)
+        self.selection=None
+        self.chat_label=None
+        self.resolving=False
+        self.record_changed=False
         self.quota = Quota()
         self.refresh = asyncio.Event()
         self.overlay = None
@@ -193,12 +239,14 @@ class Buddy:
         v = self.voice
         if self.overlay is not None:
             state=self.overlay
+        elif self.following and self.chat_label is None:
+            state=Panel(detail='切换中' if self.resolving else '请在 Mac 打开对话')
         elif v.turn and (v.panel.phase in (WORK,WAIT) or time.monotonic()-v.finished<12):
             state=v.panel
         else:
             state=self.desktop.current()
-        available=not self.binding_error and (self.separate or bool(self.desktop.voice_target))
-        if not available and self.overlay is None and not self.test and state.phase==IDLE and self.desktop.validated:
+        available=not self.binding_error and (self.separate or bool(self.voice_target()))
+        if not available and not self.following and self.overlay is None and not self.test and state.phase==IDLE and self.desktop.validated:
             need_pin=self.binding_error or self.desktop.ambiguous or self.desktop.pinned
             state=Panel(detail='请在 Mac 绑定对话' if need_pin else '请在 Mac 打开对话')
         percent,minutes=self.quota.display(time.time())
@@ -239,17 +287,73 @@ class Buddy:
 
     def project_packet(self,seq):
         name=self.projects[self.index][0]
-        # The numeric index stays visible even for names wider than the round screen.
-        width=0
-        title=''
-        for c in name:
-            width+=1 if c.isascii() else 2
-            if width>11:
-                title+='…'
-                break
-            title+=c
-        label=f'{title}  {self.index+1}/{len(self.projects)}'
+        if self.following:
+            label=' ' if self.chat_label is None else conversation_label(name,self.chat_label)
+        else:
+            label=f'{short_label(name,11)}  {self.index+1}/{len(self.projects)}'
         return bytes([80,seq,self.index+1])+label.encode('utf8')
+
+    def voice_target(self):
+        target=self.desktop.voice_target
+        if self.following and (self.chat_label is None or self.switching or target!=self.selection):
+            return None
+        return target
+
+    def observe(self,thread):
+        if thread==self.selection:return
+        if self.busy or self.rec.stream is not None:
+            self.record_changed=True
+            return
+        self.selection=thread
+        self.following=True
+        self.pause_follow(resolving=bool(thread))
+        self.project_refresh.set()
+
+    def pause_follow(self,resolving=False):
+        self.desktop.validated=False
+        self.resolving=resolving
+        self.chat_label=None
+        if self.link:self.outbox.put_nowait((-1,self.project_packet(0)))
+        self.changed()
+
+    async def watch_route(self):
+        # Only metadata is polled while linked. A swipe temporarily takes
+        # precedence, until the next actual change of conversation on the Mac.
+        failures=0
+        while True:
+            try:
+                self.observe(await asyncio.to_thread(self.route.poll))
+                failures=0
+            except (sqlite3.Error,OSError):
+                failures+=1
+                if failures>=3:self.observe(None)
+            await asyncio.sleep(.4)
+
+    async def sync_route(self):
+        thread=self.selection
+        workspace,item=await local_thread(self.server,thread)
+        match=Desktop(workspace).candidate(item)
+        if not match:raise TargetUnavailable
+        if self.chat_label is None:
+            await self.server.call('thread/queue/list',{'threadId':thread,'limit':1})
+        # A slow lookup must not override a swipe, a new route or a recording.
+        if not await asyncio.to_thread(self.route.matches,thread):
+            raise TargetUnavailable
+        if not self.following or thread!=self.selection or self.project_refresh.is_set():return
+        if self.busy or self.rec.stream is not None:
+            self.project_refresh.set()
+            return
+        index=next((i for i,(_,p,_) in enumerate(self.projects) if p==workspace),None)
+        if index is None:
+            if len(self.projects)>=255:raise TargetUnavailable
+            index=len(self.projects)
+            self.projects.append((workspace.name,workspace,None))
+        _,path,title=match
+        title=title or '当前对话'
+        if (self.index,self.desktop.thread,self.desktop.path,self.chat_label)==(index,thread,path,title):
+            self.desktop.validated=True
+            return
+        self.activate(index,selected=(thread,path,title))
 
     def switch(self,seq,direction):
         if seq==self.last_seq or self.busy or self.switching or self.rec.stream is not None:
@@ -258,7 +362,7 @@ class Buddy:
         self.last_seq=seq
         self.activate((self.index+direction)%len(self.projects),seq)
 
-    def activate(self,index,seq=0):
+    def activate(self,index,seq=0,selected=None):
         self.index=index
         name,workspace,project_id=self.projects[self.index]
         if self.index not in self.sessions:
@@ -268,15 +372,28 @@ class Buddy:
         self.desktop,self.voice=self.sessions[self.index]
         # Retain the read cursor, but hide the cached status and disable the
         # microphone until this project and account have been checked again.
-        self.desktop.validated=False
+        self.following=selected is not None
+        self.resolving=False
+        self.chat_label=None
+        if selected:
+            thread,path,self.chat_label=selected
+            self.desktop.pinned=thread
+            if (self.desktop.thread,self.desktop.path)!=(thread,path):
+                self.desktop.reset(thread,path)
+            self.desktop.ambiguous=False
+            self.desktop.validated=True
+            self.activity_refresh.set()
+        else:
+            self.desktop.pinned=self.bindings.get(workspace)
+            self.desktop.validated=False
+            self.project_refresh.set()
         self.switching=self.link is not None
-        self.overlay=None
+        if not selected or not self.overlay or self.overlay.phase!=ERROR:self.overlay=None
         self.rec.clear()
         self.last_state=None
-        self.changed()
         if self.link:self.outbox.put_nowait((-1,self.project_packet(seq)))
-        self.project_refresh.set()
-        print('当前项目',self.index+1,name)
+        self.changed()
+        print('跟随 Mac 对话' if selected else '当前项目',self.index+1,name)
 
     @staticmethod
     def target_version():
@@ -311,7 +428,7 @@ class Buddy:
             else:
                 index=len(self.projects)
                 self.projects.append((workspace.name,workspace,None))
-        if index!=self.index:
+        if index!=self.index or self.following:
             self.activate(index)
         else:
             self.project_refresh.set()
@@ -340,7 +457,24 @@ class Buddy:
             self.project_refresh.clear()
             desk=self.desktop
             if self.busy or self.rec.stream is not None:
-                await asyncio.sleep(1)
+                await asyncio.sleep(.25)
+                continue
+            if self.following:
+                if not self.selection:
+                    await self.project_refresh.wait()
+                    continue
+                if self.chat_label is None:
+                    await asyncio.sleep(.18)
+                    if self.project_refresh.is_set():continue
+                try:
+                    await self.sync_route()
+                    delay=180
+                except (TargetUnavailable,RuntimeError,OSError):
+                    if self.following and not self.project_refresh.is_set():
+                        self.pause_follow()
+                    delay=15
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.project_refresh.wait(),delay)
                 continue
             if self.switching or not desk.validated:
                 # A fast series of swipes only needs a lookup for the final project.
@@ -421,7 +555,9 @@ class Buddy:
                 await self.write(link,state)
                 actual=json.loads(await asyncio.wait_for(link.read_gatt_char(SCREEN),4))
                 if actual['proj']!=state[2]:raise RuntimeError('项目回读不一致')
-                self.switching=False
+                if state[2:]==self.project_packet(0)[2:]:
+                    self.switching=False
+                    self.changed()
                 print('圆屏项目回读',actual['proj'])
                 continue
             await self.write(link,state.packet())
@@ -468,7 +604,8 @@ class Buddy:
         if key in self.rec.seen:return
         if data[0]==65 and data[5:7]==b'\0\0':
             self.overlay=None
-            self.record_target=self.desktop.voice_target
+            self.record_target=self.voice_target()
+            self.record_changed=self.following and not self.route.matches(self.record_target)
         try: result=self.rec.feed(data)
         except ValueError:
             print("语音校验未通过，未提交")
@@ -483,6 +620,7 @@ class Buddy:
         try:
             if key>>30:return
             await self.write(link,b'K'+struct.pack('<I',key))
+            if self.record_changed:raise TargetUnavailable
             self.overlay=Panel(phase=ASR,detail='本地中文识别')
             self.changed()
             print('语音校验通过',round(len(samples)/16000,2),'秒')
@@ -499,13 +637,17 @@ class Buddy:
             if self.separate:
                 await self.voice.send(self.server,text)
             else:
-                await self.desktop.enqueue(self.server,target,text,
-                    lambda:self.link is link and link.is_connected)
+                def still_selected():
+                    return (self.link is link and link.is_connected and not self.record_changed
+                            and (not self.following or
+                                 (self.voice_target()==target and self.route.matches(target))))
+                await self.desktop.enqueue(self.server,target,text,still_selected)
                 self.project_refresh.set()
             self.overlay=None
         except TargetUnavailable:
             print('目标对话不可用或设备已断开，未发送。请核对项目和对话。')
-            self.error('请在 Mac 核对')
+            self.error('对话已切换，请重试' if self.record_changed or
+                       (self.following and not self.route.matches(target)) else '请在 Mac 核对')
             self.project_refresh.set()
         except Exception as exc:
             print('提交异常，未自动重试',type(exc).__name__)
@@ -552,6 +694,11 @@ class Buddy:
             self.pad.reset()
             self.pad_available='ps' in status and not self.test
             if not self.test:self.desktop.validated=False
+            if self.route:
+                self.following=True
+                self.resolving=False
+                self.selection=self.chat_label=None
+                self.route=DesktopRoute()
             self.link=link
             self.outbox.put_nowait((-1,self.project_packet(0)))
             self.ready=bool(status['mic']) and self.speech_ok
@@ -563,6 +710,7 @@ class Buddy:
             else:
                 jobs.extend(asyncio.create_task(coro) for coro in (
                     self.quota_loop(),self.watch_desktop(),self.watch_activity()))
+                if self.route:jobs.append(asyncio.create_task(self.watch_route()))
                 if 'wx' in status and os.getenv('ROUNDOS_WEATHER','1')!='0':
                     jobs.append(asyncio.create_task(weather.sync(self,link)))
             try:
@@ -639,6 +787,7 @@ def main():
     parser.add_argument('--workspace',type=Path,help='起始项目目录')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--thread',type=thread_id,help='将起始项目的进度和语音固定到这条 Codex 对话')
+    mode.add_argument('--manual',action='store_true',help='使用已保存的绑定和手动切换，不跟随桌面')
     mode.add_argument('--bind-current',action='store_true',help='记住发起此命令的 Codex 对话，运行中的助手会自动切换')
     mode.add_argument('--separate',action='store_true',help='使用独立语音会话，忽略本地绑定')
     mode.add_argument('--forget',action='store_true',help='清除本地语音绑定后退出')
@@ -647,6 +796,7 @@ def main():
     mode.add_argument('--test',action='store_true',help='使用合成语音执行临时只读任务')
     parser.add_argument('--remember',action='store_true',help='记住本次 --thread 和项目目录')
     args=parser.parse_args()
+    follow=not (args.workspace or args.thread or args.manual or args.test or args.separate)
     if args.remember and not args.thread:parser.error('--remember 需与 --thread 一起使用')
     CACHE.mkdir(exist_ok=True)
     if args.bind_current:
@@ -659,7 +809,7 @@ def main():
     bindings={}
     if not (args.separate or args.test or args.pair) and TARGET.exists():
         saved,bindings=load_bindings()
-        if not args.thread and not args.workspace:args.workspace=saved
+        if not args.thread and not args.workspace and (not follow or saved.is_dir()):args.workspace=saved
     workspace=(args.workspace or ROOT).expanduser().resolve()
     if not args.thread:args.thread=bindings.get(workspace)
     if not workspace.is_dir():parser.error('请输入有效的项目目录')
@@ -677,7 +827,8 @@ def main():
         else:
             if not args.test:
                 print('独立语音模式' if args.separate else '语音进入所跟随的 Codex 对话队列。请在 Mac 保持对话打开。')
-            asyncio.run(Buddy(workspace,args.thread,args.test,args.separate,bindings).run(args.remember))
+            if follow:print('自动跟随 Mac 当前本地对话，上下滑动可临时切换项目。')
+            asyncio.run(Buddy(workspace,args.thread,args.test,args.separate,bindings,follow).run(args.remember))
 
 if __name__=='__main__':
     try:main()
