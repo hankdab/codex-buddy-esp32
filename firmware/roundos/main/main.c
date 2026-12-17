@@ -5,9 +5,20 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/touch.h"
 #include "esp_log.h"
+#include "esp_lcd_panel_ops.h"
+#include <stdatomic.h>
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "freertos/task.h"
+
+static esp_lcd_panel_handle_t panel;
+static atomic_bool panel_off;
+bool device_display_asleep(void) { return atomic_load(&panel_off); }
+esp_err_t device_display_power(bool on) {
+    esp_err_t err=esp_lcd_panel_disp_on_off(panel,on);
+    if(err==ESP_OK)atomic_store(&panel_off,!on);
+    return err;
+}
 
 static void round_area(lv_event_t *event){
     lv_area_t *area=lv_event_get_param(event);
@@ -17,7 +28,7 @@ static lv_display_t *start_display(void){
     esp_lv_adapter_config_t adapter=ESP_LV_ADAPTER_DEFAULT_CONFIG();
     adapter.task_stack_size=32768;adapter.stack_in_psram=true;
     ESP_ERROR_CHECK(esp_lv_adapter_init(&adapter));
-    esp_lcd_panel_handle_t panel;esp_lcd_panel_io_handle_t io;
+    esp_lcd_panel_io_handle_t io;
     /* Small internal buffers avoid a large PSRAM-to-DMA bounce allocation on every flush. */
     bsp_display_config_t hardware={.max_transfer_sz=BSP_LCD_H_RES*12*2};
     ESP_ERROR_CHECK(bsp_display_new(&hardware,&panel,&io));
@@ -50,6 +61,6 @@ void app_main(void){
     ESP_LOGI("roundos","Starting Bluetooth");
     ble_link_init();
     ESP_ERROR_CHECK(esp_lv_adapter_start());
-    ESP_LOGI("roundos","READY RoundOS 0.9.0, ESP32-S3 AMOLED 1.75C, free_heap=%lu",(unsigned long)esp_get_free_heap_size());
+    ESP_LOGI("roundos","READY RoundOS 0.9.6, ESP32-S3 AMOLED 1.75C, free_heap=%lu",(unsigned long)esp_get_free_heap_size());
     for(;;){vTaskDelay(pdMS_TO_TICKS(10000));battery_poll();ESP_LOGI("health","heap=%lu dma_free=%u dma_largest=%u",(unsigned long)esp_get_free_heap_size(),heap_caps_get_free_size(MALLOC_CAP_DMA),heap_caps_get_largest_free_block(MALLOC_CAP_DMA));}
 }

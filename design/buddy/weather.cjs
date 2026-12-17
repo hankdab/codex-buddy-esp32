@@ -1,40 +1,96 @@
-// One sprite sheet and one periodic motion timeline drive both LVGL and the preview.
+// Integer grid art. All motion and colour work happens at build time.
+// The preview and LVGL read the same 8-second, 8 fps sprite timeline.
 const {Resvg}=require('@resvg/resvg-js');
 const sprites={}, names=['关闭','晴天','多云','下雨','下雪','大风'];
 const tau=Math.PI*2, range=n=>Array.from({length:n},(_,i)=>i);
-const path=(d,c,a=1)=>'<path d="'+d+'" fill="'+c+'" opacity="'+a+'"/>';
-const line=(d,c,w,a=1)=>'<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" opacity="'+a+'" stroke-linecap="round"/>';
-const oval=(x,y,r,h,c,a=1)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+r+'" ry="'+h+'" fill="'+c+'" opacity="'+a+'"/>';
-const grad=(a,b)=>'<linearGradient id="g" x2="0" y2="1"><stop stop-color="'+a+'"/><stop offset="1" stop-color="'+b+'"/></linearGradient>';
-function art(id,w,h,body,view='0 0 '+w+' '+h){
- const markup='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="'+view+'">'+body+'</svg>';
- const p=new Resvg(markup,{font:{loadSystemFonts:false}}).render();
+function art(id,w,h,step,paint){
+ const blocks=[];
+ function rect(x,y,width,height,color){
+   if(x<0||y<0||x+width>w||y+height>h)throw Error('Outside '+id);
+   blocks.push('<rect x="'+x*step+'" y="'+y*step+'" width="'+width*step+'" height="'+height*step+'" fill="#'+color+'"/>');
+ }
+ function stamp(x,y,rows,palette){
+   rows.forEach((s,j)=>{for(const m of s.matchAll(/([^.])\1*/g))
+     rect(x+m.index,y+j,m[0].length,1,palette[m[1]]);
+   });
+ }
+ paint(rect,stamp);
+ w*=step;h*=step;
+ if(w*h%4)throw Error('Unaligned '+id);
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'">'+blocks.join('')+'</svg>';
+ const p=new Resvg(svg,{font:{loadSystemFonts:false}}).render();
  sprites[id]={w,h,p:p.pixels,uri:'data:image/png;base64,'+p.asPng().toString('base64')};
 }
-art('sun',94,94,'<radialGradient id="h"><stop stop-color="#ff9a17" stop-opacity=".75"/><stop offset="1" stop-color="#ff9816" stop-opacity="0"/></radialGradient>'+
- grad('#fff9ac','#ff9e12')+oval(47,47,47,47,'url(#h)')+range(10).map(i=>'<g transform="rotate('+i*36+' 47 47)">'+line('M47 16v6','#ffc24f',3.5)+'</g>').join('')+oval(47,47,19,19,'url(#g)')+line('M35 42q2-6 9-7','#fffcd8',2.6));
-for(const [k,w,h] of [['a',90,50],['b',66,38],['c',50,28]])art('cloud'+k,w,h,
- grad('#e0f6ff','#5682b3')+path('M18 45a14 14 0 0 1-1-28q3-10 16-8C47-7 70 4 70 20C90 20 90 45 73 45Z','url(#g)')+
- path('M17 18q7-2 14 4Q36 3 56 6Q42 0 32 9Q21 6 17 18','#fff',.55)+
- line('M18 48h38m6 0h9','#4a6d93',2,.72),'0 0 90 50');
-art('glint',12,12,path('M6 0L7.4 4.5 12 6 7.4 7.5 6 12 4.6 7.5 0 6 4.6 4.5Z','#fff5ae'));
-art('wet',312,44,grad('#0d415a','#082030')+
- path('M9 18Q-6 10 35 10L80 10Q84 4 115 4H207Q241 4 238 9L272 9Q313 10 299 18L281 22Q305 31 266 32H211Q195 42 155 40L104 39Q77 39 83 34H35Q13 33 29 25Z','url(#g)')+
- line('M9 17h31m23-6h52m82 0h58m12 17h16m-249 1h36m44 7h27m16 0h27','#48bdea',1.8,.9)+
- line('M38 21h27m15 4h34m102-9h49m-65 11h32M107 31h16','#2f81ab',2));
-art('snowground',312,68,grad('#d4f6ff','#5c8ab7')+
- path('M5 42Q33 16 84 37T214 34Q268 15 307 39L292 49H21Z','#2c5078')+
- [[42,0],[64,11],[250,14],[272,5]].map(([x,y])=>'<g transform="translate('+x+' '+y+')">'+path('M0 2l-9 16h4l-9 12h6l-10 13h36L8 30h6L5 18h4Z','#285274')+path('M0 1l9 17-9-4-9 4ZM-5 18l-9 12 14-5 14 5-8-12 1 5-8-3-7 3Z','#acd8f2')+'</g>').join('')+
- path('M6 41Q25 26 62 38T130 43L186 43Q213 47 247 38T307 41L293 54Q277 60 241 58Q215 68 180 65L123 65Q98 65 88 60L45 59Z','url(#g)')+
- path('M6 41Q25 26 62 38T130 43L186 43Q213 47 247 38T307 41L300 45Q284 37 248 44T159 51Q94 54 49 42Q28 36 10 45Z','#f7feff')+
- oval(153,53,63,6,'#365c87',.6)+line('M40 52h19m18 3h12m158-5h26m-79 10h24','#d9f6ff',2));
-art('drop',8,18,line('M6 1L2 16','#70cbff',1.8)+line('M3 13l-1 3','#dbfbff',2));
-art('flake',12,12,range(3).map(i=>'<g transform="rotate('+60*i+' 6 6)">'+line('M6 1v10','#ecfaff',1.7)+'</g>').join(''));
-art('dot',6,6,oval(3,3,2.4,2.4,'#c9eaff'));
-for(let i=0;i<5;i++)art('ripple'+i,40,14,'<ellipse cx="20" cy="7" rx="'+(3+3.7*i)+'" ry="'+(1+i*.9)+'" stroke="#70def9" stroke-width="1.5" fill="none"/>'+(i<2?line('M15 4l-2-2M25 4l2-2','#befbff',1.5):''));
-art('gust',100,38,line('M3 29H68c32 0 29-25 13-25-13 0-12 14-4 14','#96dbeb',3)+line('M15 21h41m-28 15h20','#6099c2',2));
-art('stream',56,8,grad('#6abde3','#dbffff')+path('M0 5L52 2Q59 4 52 6Z','url(#g)'));
-for(let i=0;i<8;i++)art('leaf'+i,22,22,'<g transform="rotate('+i*45+' 11 11)">'+path('M3 16Q0 3 19 6Q16 21 3 16Z',i%2?'#a7e875':'#c9eb6f')+line('M2 18L14 9','#428f77',1.5)+'</g>');
+const gold={o:'dc7836',s:'ffa73b',y:'ffda56',l:'fff39b',w:'ffffed'};
+for(let f=0;f<3;f++)art('sun'+f,23,23,4,(rect,stamp)=>{
+ const a=[0,1,2][f];
+ for(let i=0;i<4;i++){
+   const turn=(x,y)=>[[x,y],[22-y,x],[22-x,22-y],[y,22-x]][i];
+   for(let j=0;j<3;j++)rect(...turn(11,j+(a===2?1:0)),1,1,j===2?gold.s:gold.l);
+   for(let j=0;j<2;j++)rect(...turn(3+j+(a===0?1:0),3+j+(a===0?1:0)),1,1,j?gold.s:gold.y);
+ }
+ stamp(4,4,[
+  '.....ooooo.....','...ooyyyysoo...','..oylllllyyso..','.oylwwlyyyysso.',
+  '.olwwlyyyyyyyso','oylllyyyyyyyyso','oylyyyyyyyyyyso','oyyyyyyyyyyylso',
+  'oyyyyyyyyyyyyso','osyyyyyyyyyysso','.osyyyyyyyysso.','.ossyyyyyyssso.',
+  '..ossssssssso..','...oosssssoo...','.....ooooo.....'
+ ],gold);
+});
+const ice={o:'405781',d:'6488b5',s:'88b4d7',b:'b8dcf5',l:'e4f7ff',w:'ffffff'};
+const clouds=[
+ '.........oooooo.........','.......oolllllloo.......','......olwwwllllblo......',
+ '.....olwwllllllbblo.....','..ooolwllllllllbbbo.....','.ollblllllllbbbbbbbooo..',
+ '.owlllbbbbbbbbbbbbblblo.','ollllbbbbbbbbbbbbbbbbblo','olbbbbbbbbbbbbbbbbbbbsbo',
+ 'obbbbbbbbbbbssbbbbbsssso','osbbbbbbbbbssssssssssddo','.odssssssssssssssdddddo.',
+ '..ooddddddddddddddddoo..','....oooooooooooooooo....'
+];
+for(const [key,size] of [['a',4],['b',3],['c',2]])art('cloud'+key,24,14,size,(_,s)=>s(0,0,clouds,ice));
+art('glint',5,5,4,(_,s)=>s(0,0,['..y..','..l..','ylwly','..l..','..y..'],gold));
+art('wet',76,10,4,(r)=>{
+ [36,58,68,74,70,64,70,62,44,26].forEach((w,y)=>r((76-w)/2,y,w,1,['25597f','326c97','164363','164363','1a5072','123654','123654','133653','225d7c','164363'][y]));
+ for(const [x,y,w] of [[3,3,6],[11,2,9],[18,5,6],[7,7,11],[25,8,4],[33,9,7],[50,2,8],[57,7,7],[66,3,6],[54,5,7],[63,4,3]])r(x,y,w,1,y%2?'75d4fc':'4398c2');
+});
+art('snowground',76,18,4,(r,s)=>{
+ const tree=['.....l.....','....lwl....','....lbl....','...lwbbl...','..lbssssl..','...oddso...','..lwlbbbl..','.lbssssssl.','..odsdddo..','.lwblbbbbl.','lbssssssssl','.odddddddo.','....ooo....'];
+ for(const x of [7,58])s(x,0,tree,ice);
+ for(const x of [16,51])s(x,4,tree.slice(0,9),ice);
+ [12,18,26,36].forEach((w,y)=>{r(9-(y*2),9+y,w,1,ice.d);r(67+y*2-w,9+y,w,1,ice.d)});
+ [68,74,72,64,56,40,26].forEach((w,y)=>r((76-w)/2,11+y,w,1,[ice.w,ice.l,ice.b,ice.s,ice.s,ice.d,ice.o][y]));
+ for(const x of [6,54]){r(x,10,15,1,ice.w);r(x+3,9,8,1,ice.w);r(x+1,12,9,1,ice.b);r(x+5,14,5,1,ice.l)}
+ r(28,13,20,1,ice.d);r(32,14,12,1,ice.d);r(23,15,5,1,ice.l);r(47,15,4,1,ice.b);
+});
+art('drop',2,6,3,(_,s)=>s(0,0,['.o','.d','.s','s.','b.','w.'],ice));
+art('flake',5,5,4,(_,s)=>s(0,0,['b.l.b','.lwl.','lwwwl','.lwl.','b.l.b'],ice));
+art('dot',1,1,4,r=>r(0,0,1,1,ice.b));
+for(let i=0;i<5;i++)art('ripple'+i,11,5,4,(r)=>{
+ if(i<3)for(const sign of [-1,1])r(5+sign*(i+1),[2,0,1][i],1,1,ice.l);
+ const w=i+1;
+ r(5-w,3,1,1,ice.b);r(5+w,3,1,1,ice.b);r(6-w,4,2*w-1,1,'57b3dd');
+});
+art('gust',24,10,4,(_,s)=>s(0,0,[
+ '..................bbbb..','................bl....l.','...............bl......l',
+ '...............b..l....l','................bb.....l','......................l.',
+ '....................bl..','..sbbbbbbbbbbbbbbbbbb...','........................','......dssssssss.........'
+],ice));
+art('stream',12,1,4,(_,s)=>s(0,0,['odssssbbbbll'],ice));
+const leaf=['....oo','.ooolo','oyllso','ollsso','ossso.','o...o.'];
+for(let i=0;i<8;i++)art('leaf'+i,6,6,4,(r)=>{
+ const palette={o:'347a69',y:'effe95',l:'b8e770',s:'61c07f'};
+ leaf.forEach((row,y)=>[...row].forEach((key,x)=>{
+   if(key==='.')return;
+   const u=[x,Math.round((x+2)/2),x,Math.round((x+2)/2)][i%4],v=y;
+   r(...[[u,v],[5-v,u],[5-u,5-v],[v,5-u]][i>>1],1,1,palette[key]);
+ }));
+});
+// The microphone and both sides of its level meter share a 3 px grid.
+art('mic',12,16,3,(_,s)=>s(0,0,[
+ '....oooo....','...oppppo...','..opwpppro..','..opwpppro..','..opppprro..',
+ '..opppprro..','l.opppprro.l','l.orrrrroo.l','l..oooooo..l','.l........l.',
+ '.bl......lb.','..bbllllbb..','.....ll.....','.....ll.....','..bllllllb..','..ssssssss..'
+],{...ice,o:'b3365d',p:'ff8091',r:'f65970'}));
+for(let n=0;n<=4;n++)art('meter'+n,2,14,3,r=>{
+ for(let j=-n;j<=n;j++)r(0,6+j,2,1,['ffb3bb','ff8597','ff667b','ef526a','c23962'][Math.abs(j)]);
+});
 const frames=names.map((_,k)=>range(64).map(t=>{
  const result=[],sin=x=>Math.sin(x*tau),u=t/64;
  function put(id,x,y,a=1){
@@ -45,7 +101,7 @@ const frames=names.map((_,k)=>range(64).map(t=>{
    result.push([id,x,y,Math.round(Math.min(a,1)*255)]);
  }
  if(k===1){
-   put('sun',115+3*sin(u),201+4*sin(2*u));
+   put('sun'+[0,1,2,1][(t>>1)%4],115+3*sin(u),201+4*sin(2*u));
    [[352,188],[383,236],[94,261],[153,165],[331,266]].forEach(([x,y],i)=>put('glint',x,y+3*sin(2*u+i/3),.53+.46*sin(3*u+i*.3)));
  }else if(k===2){
    put('clouda',121+14*sin(u),194+4*sin(2*u),.94);
@@ -55,15 +111,16 @@ const frames=names.map((_,k)=>range(64).map(t=>{
  }else if(k===3 || k===4){
    const rain=k===3;
    if(rain)put('wet',233,322);
-   else put('snowground',233,311);
-   for(let i=0;i<(rain?38:33);i++){
+   else put('snowground',233,309);
+   for(let i=0;i<(rain?27:25);i++){
      const v=(u*(rain?6+i%4:2+i%2)+(i*17%41)/41)%1;
      const y=153+v*(rain?157:153),x=66+(i*97)%342+(rain?19-v*38:9*sin(v+i*.14));
-     put(rain?'drop':i%4?'dot':'flake',x,y,Math.min(1,v*8,(1-v)*10)*(.35+.18*(i%4)));
+     put(rain?'drop':i%4?'dot':'flake',x,y,Math.min(1,v*8,(1-v)*10)*(.57+.14*(i%4)));
    }
    if(rain)[[121,318],[157,328],[312,327],[348,316]].forEach(([x,y],i)=>{
-     const step=(t+i*5)%8;
-     if(step<5)put('ripple'+step,x,y,1-step*.14);
+     const phase=(t+i*5)%16;
+     if(phase<11)put('drop',x+(10-phase)*3,y-14-(10-phase)*14,.95);
+     else put('ripple'+(phase-11),x,y,1-(phase-11)*.14);
    });
  }else if(k===5){
    put('gust',121+14*sin(2*u),199+6*sin(2*u),.87);
@@ -75,4 +132,14 @@ const frames=names.map((_,k)=>range(64).map(t=>{
  }
  return result;
 }));
-module.exports={sprites,frames,names};
+// Symmetrical level meter. Firmware uses the live PCM peak for these steps.
+const voice=range(64).map(t=>{
+ const result=[['mic',215,355]];
+ for(let i=0;i<12;i++){
+   const d=i<6?5-i:i-6;
+   const n=Math.floor((4.6-d*.51)*(.58+.42*Math.sin(t*tau/8-d*.85)));
+   result.push(['meter'+n,230+(i<6?-1:1)*(30+10*d),358]);
+ }
+ return result;
+});
+module.exports={sprites,frames,names,voice};

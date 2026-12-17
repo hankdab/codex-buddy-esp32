@@ -1,4 +1,5 @@
 #include "pad_input.h"
+#include "device.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -23,6 +24,11 @@ esp_err_t pad_read(esp_lcd_touch_handle_t tp,esp_lcd_touch_point_data_t *points,
         if(esp_lcd_panel_io_rx_param(tp->io,-1,buf,sizeof buf)==ESP_OK)valid=contacts_decode(buf,&f);
     }
     int64_t now=esp_timer_get_time()/1000;
+    // Filter before cached points, pad gestures, LVGL clicks and voice.
+    if(ui_consume_wake(now,valid,f.count)){
+        previous_count=0;
+        return ESP_OK;
+    }
     if(!valid&&now-last_good<90){
         *count=previous_count;points[0]=previous;
         return ESP_OK;

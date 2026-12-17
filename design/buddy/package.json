@@ -1,7 +1,7 @@
 {
   "name": "roundos-face",
-  "version": "0.9.4",
+  "version": "0.9.6",
   "private": true,
-  "scripts": {"build":"node build.cjs","build:custom":"node build.cjs --custom"},
+  "scripts": {"build":"node build.cjs","build:weather":"node build.cjs --weather","build:custom":"node build.cjs --custom"},
   "dependencies": {"react":"19.3.1","react-dom":"19.3.1","lucide-react":"0.562.0","@resvg/resvg-js":"2.6.2"}
 }

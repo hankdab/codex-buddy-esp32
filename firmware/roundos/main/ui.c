@@ -1,5 +1,7 @@
 #include "device.h"
 #include "buddy.h"
+#include "standby.h"
+#include "esp_log.h"
 #include "lvgl.h"
 #include "bsp/esp-bsp.h"
 #include "esp_timer.h"
@@ -57,9 +59,39 @@ static void apply_time(lv_event_t *e){int y,m,d,h,min;struct tm t={0};if(sscanf(
 }
 static void editor_done(lv_event_t *e){if(lv_event_get_code(e)==LV_EVENT_READY){const char *s=lv_textarea_get_text(editor);if(strlen(s)>(edit_field==0?32:edit_field==1?63:24)){lv_label_set_text(status_label,"内容超出长度限制");return;}if(edit_field==0)snprintf(wifi_name,sizeof(wifi_name),"%s",s);else if(edit_field==1)snprintf(wifi_password,sizeof(wifi_password),"%s",s);else snprintf(manual_time,sizeof(manual_time),"%s",s);}show(edit_field==2?TIME:WIFI);}
 static void edit(lv_event_t *e){edit_field=(int)(intptr_t)lv_event_get_user_data(e);show(EDITOR);}
+static screen_idle_t screen;
+bool ui_consume_wake(uint64_t now, bool valid, unsigned fingers){
+    return screen_consume(&screen,now,valid,fingers);
+}
+static bool screen_standby(uint64_t now, nav_phase_t phase, int brightness){
+    buddy_state_t buddy;
+    buddy_snapshot(&buddy);
+    bool navigation=phase==NAV_ACTIVE || phase==NAV_GPS || phase==NAV_OFF_ROUTE;
+    bool sleep=screen_should_sleep(&screen,now,buddy.recording,buddy.uploading,navigation);
+    if(sleep==screen.asleep)return sleep;
+
+    // CO5300 DISPON/DISPOFF retains panel memory and keeps touch + BLE alive.
+    // Commit only on success. A failed wake is retried on the next tick.
+    esp_err_t err=device_display_power(!sleep);
+    if(err!=ESP_OK){
+        ESP_LOGW("panel","Power change failed: %s",esp_err_to_name(err));
+        screen.last_use=now;
+        return screen.asleep;
+    }
+    screen.asleep=sleep;
+    lv_display_enable_invalidation(lv_display_get_default(),!sleep);
+    if(!sleep){
+        bsp_display_brightness_set(brightness);
+        lv_obj_invalidate(root);
+    }
+    ESP_LOGI("panel","Display %s",sleep?"off":"on");
+    return sleep;
+}
 static void refresh(lv_timer_t *timer){
     xSemaphoreTake(model_lock,portMAX_DELAY);nav_state_t s=nav_snapshot(&receiver,esp_timer_get_time()/1000);device_settings_t cfg=device_settings;char wifi[80];strcpy(wifi,wifi_status);xSemaphoreGive(model_lock);
     buddy_tick();
+    // Keep BLE and audio timeouts running even when no frames are rendered.
+    if(screen_standby(esp_timer_get_time()/1000,s.phase,cfg.brightness))return;
     if(page==BUDDY)buddy_refresh();
     if(s.phase==NAV_ACTIVE&&last_phase!=NAV_ACTIVE&&(page==HOME||page==APPS)){last_phase=s.phase;show(NAV);return;}
     time_t epoch=time(NULL);struct tm tm;localtime_r(&epoch,&tm);
@@ -126,4 +158,4 @@ static void show(int next){
     }
     refresh(NULL);
 }
-void ui_start(void){root=lv_screen_active();lv_obj_set_style_text_font(root,&ui_font,0);lv_obj_remove_flag(root,LV_OBJ_FLAG_SCROLLABLE);strcpy(wifi_name,device_settings.ssid);strcpy(wifi_password,device_settings.password);show(BUDDY);lv_timer_create(refresh,125,NULL);}
+void ui_start(void){screen.last_use=esp_timer_get_time()/1000;root=lv_screen_active();lv_obj_set_style_text_font(root,&ui_font,0);lv_obj_remove_flag(root,LV_OBJ_FLAG_SCROLLABLE);strcpy(wifi_name,device_settings.ssid);strcpy(wifi_password,device_settings.password);show(BUDDY);lv_timer_create(refresh,125,NULL);}

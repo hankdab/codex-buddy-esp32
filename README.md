@@ -2,7 +2,7 @@
 
 在微雪 **ESP32-S3-Touch-AMOLED-1.75C** 上养一只会报进度的桌宠。按住它说出下一步，松手发给 Mac 上的 Codex。两根手指静按一下，圆屏还能当触控板。
 
-[下载 v0.9.4](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.4) · [36 秒功能演示（旧版界面）](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
+[下载 v0.9.6](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.6) · [36 秒功能演示（旧版界面）](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/Codex-Buddy-1080p.mp4) · [安装与换装说明](docs/USAGE.md) · [开发指南](docs/BUILD.md)
 
 ![Codex Buddy 在雪景里显示桌宠、项目与进度](docs/cover.png)
 
@@ -14,13 +14,21 @@
 
 | 下载 | 用途 |
 | --- | --- |
-| [首次安装 · 完整固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/CodexBuddy-0.9.4-1.75C-full.bin) | 写入地址 `0x0`，包含引导程序、分区表和应用 |
-| [旧版升级 · 应用固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/CodexBuddy-0.9.4-1.75C-app-0x200000.bin) | 仅适用于已有本项目 0.9.0 分区表的 32 MB 圆屏，写入地址 `0x200000` |
-| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/CodexBuddy-Mac-0.9.4.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
-| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/CodexBuddy-preview.html) | 下载后在浏览器打开，使用示例数据模拟切换项目、语音和天气 |
-| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.4/SHA256SUMS.txt) | 核对下载文件 |
+| [首次安装 · 完整固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.6/CodexBuddy-0.9.6-1.75C-full.bin) | 写入地址 `0x0`，包含引导程序、分区表和应用 |
+| [旧版升级 · 应用固件](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.6/CodexBuddy-0.9.6-1.75C-app-0x200000.bin) | 仅适用于沿用本项目 0.9.0 起相同分区布局的 32 MB 圆屏，写入地址 `0x200000` |
+| [Mac 助手与换装工具 ZIP](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.6/CodexBuddy-0.9.6-MacKit.zip) | 包含助手源码、初始化脚本、说明和自定义动画工具 |
+| [离线交互预览 HTML](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.6/CodexBuddy-preview.html) | 下载后在浏览器打开，用示例数据体验蓝牙开关、切换项目、语音和天气 |
+| [SHA-256 校验值](https://github.com/hankdab/codex-buddy-esp32/releases/download/v0.9.6/SHA256SUMS.txt) | 核对下载文件 |
 
-**v0.9.4 默认跟随 Mac 上选中的本地对话。** 已有 0.9.2 固件的用户只更新 Mac 助手就能使用自动跟随。要使用更清晰的字体和新排版，还需更新 0.9.4 固件。保留原目录的配对记录、手动绑定和 RoundPad.app。[查看升级步骤](docs/USAGE.md)
+**已有 0.9.4 版 Mac 助手，只需升级圆屏固件。** 两份固件只选一份，刷写前请备份现有数据和自定义图集。保留原助手目录的配对记录、手动绑定和 RoundPad.app。更换桌宠时使用 0.9.6 包内的换装工具。[查看升级步骤](docs/USAGE.md)
+
+### 蓝牙和待机
+
+按住主页顶部 **Codex** 约 0.8 秒，松手后点右侧开关。关闭时断开连接、停止广播并保留配对。重新开启后，保持 Mac 助手运行，等待面板显示「已连接 Mac」。点「完成」、点空白处或等待 6 秒收起。电量区只显示状态。
+
+![蓝牙面板模拟画面，依次为已连接、已关闭、等待连接](docs/bluetooth.png)
+
+连续 5 分钟没有触摸，圆屏自动关闭显示并暂停动画。轻点一次唤醒，松手后再操作。待机期间保留已开启的蓝牙连接和任务提示音。录音、语音传输或骑行导航时保持亮屏。
 
 ### 第一次连接
 
@@ -52,7 +60,8 @@
 | 手势 | 操作 |
 | --- | --- |
 | 轻点桌宠 | 播放跳跃动画 |
-| 长按桌宠 | 红色声波出现后说话，松开发送，滑出范围取消 |
+| 长按桌宠 | 看到像素麦克风和音量格后说话，松开发送，滑出范围取消 |
+| 长按顶部 Codex 约 0.8 秒 | 松手后在面板中切换蓝牙 |
 | 上滑或下滑 | 查看下一个或上一个项目，原任务继续运行 |
 | 双指分开静按约 0.7 秒后松开 | 进入或退出触控板 |
 | 触控板中单指滑动、轻点、双指滑动 | 移动光标、左键点击、滚动 |
@@ -62,9 +71,9 @@
 
 ## 换个形象，看看天气
 
-示例桌宠叫小补丁。准备自己的 **1536 × 1872 透明 PNG 图集**，按 8 列 × 9 行排好动作。用[换装工具](tools/custom-pet)将其中 41 帧写进新版固件，再刷入圆屏。本版工具只接受本项目发布的原版 v0.9.4 完整 BIN。[查看图集布局和命令](docs/USAGE.md)
+示例桌宠叫小补丁。准备自己的 **1536 × 1872 透明 PNG 图集**，按 8 列 × 9 行排好动作。用[换装工具](tools/custom-pet)将其中 41 帧写进新版固件，再刷入圆屏。本版工具只接受本项目发布的原版 v0.9.6 完整 BIN。[查看图集布局和命令](docs/USAGE.md)
 
-![晴、多云、雨、雪和大风的背景变化](docs/weather.gif)
+![五种像素天气与语音录入动画](docs/weather.gif)
 
 天气跟随 Mac「天气」位置列表的第一项。助手只把场景编号发给圆屏，默认约五分钟刷新。保持位置列表可见并选中第一项有助于读取当前风速。读取不到时回到黑底。触控板模式会隐藏天气动画。
 
@@ -74,6 +83,6 @@
 
 [ESP-IDF 固件](firmware/roundos) · [Mac 助手](buddy) · [界面和天气动画](design/buddy) · [测试](tests) · [构建说明](docs/BUILD.md)
 
-已在 1.75C 上验证应用写入、蓝牙任务与额度同步、五种天气模式回读及 Mac 默认天气联动。实机回读确认了天、小时、分钟切换及无重置时间的显示。公开版源码已重新编译，桌面测试包含语音编解码、手势、天气与异常数据。预览图和视频使用示例数据。换装固件已验证镜像校验和与摘要，未逐个刷机验证用户图集。全新空板安装、实际收音和提示音听感仍需在使用环境中核对。
+已在 1.75C 上验证应用写入、蓝牙开关和重连、息屏和唤醒、任务与额度同步、五种天气模式回读及 Mac 默认天气联动。实机回读确认了天、小时、分钟切换及无重置时间的显示。公开版源码已重新编译，桌面测试包含语音编解码、手势、天气与异常数据。预览图和视频使用示例数据。换装固件已验证镜像校验和与摘要，未逐个刷机验证用户图集。续航改善幅度、全新空板安装、实际收音和提示音听感仍需在使用环境中核对。
 
 社区项目，第三方组件声明见 [licenses](licenses)。设计思路参考 [Claude Desktop Buddy](https://github.com/vthinkxie/claude-desktop-buddy-esp32)、[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) 与 [Codex Island](https://github.com/WildBeast114514/codex-island-waveshare)。

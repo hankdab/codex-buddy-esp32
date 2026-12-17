@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [安装和更换形象](USAGE.md)
 
-克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.4](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.4) 的 Mac 助手和随附的 0.9.4 固件。
+克隆后从仓库根目录执行命令。普通用户可以直接下载 [v0.9.6](https://github.com/hankdab/codex-buddy-esp32/releases/tag/v0.9.6) 中的固件与配套工具包，Mac 助手沿用 0.9.4。
 
 ## 固件
 
@@ -64,8 +64,14 @@ npm run build --prefix design/buddy
 open output/codex/preview.html
 ```
 
-默认预览读取固件内的 RGB565 与透明度图层，无需私人原始图集。可用上、下滑动和长按测试交互。页面不会访问话筒、控制鼠标或发送真实指令。
+默认预览读取固件内的 RGB565 与透明度图层，无需私人原始图集。上下滑动切换示例项目，长按桌宠模拟录音，长按顶部 Codex 打开蓝牙面板。预览只使用示例数据，不会切换电脑或圆屏的蓝牙，也不会访问话筒、控制鼠标或发送真实指令。
 
-如果正在制作自己的固件，请把合规的 8 × 9 PNG 图集放在 `design/buddy/private/hab.png`，然后执行 `npm run build:custom --prefix design/buddy`。这会重新生成动画、天气和图像描述文件，需再次编译并检查 8 MiB 应用分区是否足够。预览字体和字形因系统而异。只想更换 v0.9.4 的动画时，可按[使用说明](USAGE.md)使用免编译换装工具。
+修改 `design/buddy/weather.cjs` 之后，运行 `npm run build:weather --prefix design/buddy`。它会保留现有的 41 帧桌宠、标题和触控板图形，重建天气、录音反馈和预览。重新编译固件后再烧录。天气时序包含五种场景，每种 64 帧，每帧 125 毫秒。录音预览使用示例音量，实机读取话筒峰值。
+
+从 0.9.5 起，圆屏默认在最后一次触摸 5 分钟后关闭显示，保留 BLE、触摸识别和任务提示音。按下到完全抬起的首次唤醒手势不会传给桌宠、触控板或设置。调试时可以读取圆屏状态中的 `asleep` 字段，1 代表已关闭显示，0 代表已开启。它只反映屏幕状态，不能用于估算剩余续航。
+
+0.9.6 可在桌宠页面按住顶部 Codex 约 0.8 秒，松手后单独点开关。这个操作和设置页共用蓝牙状态。见 `firmware/roundos/main/quick_link.h` 和 `tests/quick_link_test.c`。
+
+如果正在制作自己的固件，请把合规的 8 × 9 PNG 图集放在 `design/buddy/private/hab.png`，然后执行 `npm run build:custom --prefix design/buddy`。这会重新生成动画、天气和图像描述文件，需再次编译并检查 8 MiB 应用分区是否足够。预览字体和字形因系统而异。只想更换 v0.9.6 的动画时，可按[使用说明](USAGE.md)使用免编译换装工具。
 
 图标资源使用 `node design/roundpad/build.cjs` 和 `node tools/build_board_images.cjs` 生成。重新编译或签名 RoundPad 后，Mac 可能要求重新授权。

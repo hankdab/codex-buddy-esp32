@@ -10,7 +10,7 @@ module.exports=({out,fs,path,svg,move,box,h,Face,renderSvg,label,ice,weather})=>
  const txt=(x,y,str,sz,c='#f5f8ff',weight=600)=>label(x,y,str,sz,c,weight,'start');
  save('cover',svg(1920,1080,bg(),...Array.from({length:4},(_,i)=>ring(1391,538,453+i*62,{fill:'none',stroke:ice,strokeOpacity:.12-i*.022,strokeWidth:1.6})),
   box(132,189,69,69,19,'none',{stroke:ice,strokeWidth:6}),h('path',{d:'M150 211l11 12-11 12m19 0h14',stroke:ice,strokeWidth:6,strokeLinecap:'round',fill:'none'}),
-  txt(232,242,'Mac 助手 0.9.4   /   固件 0.9.4',42,ice,540),txt(120,444,'Codex',170),txt(122,615,'Buddy',170),
+  txt(232,242,'Mac 助手 0.9.4   /   固件 0.9.6',42,ice,540),txt(120,444,'Codex',170),txt(122,615,'Buddy',170),
   txt(134,738,'按住你的桌宠，说出下一步。',54,'#dcf8f4',520),
   txt(135,866,'ESP32-S3-Touch-AMOLED-1.75C',35,'#a4bbca',480),hero(991,138,4,1.72,0)));
  const positions=[112,680,1248];

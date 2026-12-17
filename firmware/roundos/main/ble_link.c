@@ -45,9 +45,19 @@ static const struct ble_gatt_svc_def services[]={
     {.type=BLE_GATT_SVC_TYPE_PRIMARY,.uuid=&service_uuid.u,.characteristics=(struct ble_gatt_chr_def[]){
         {.uuid=&write_uuid.u,.access_cb=access_cb,.flags=BLE_GATT_CHR_F_WRITE|BLE_GATT_CHR_F_WRITE_ENC},
         {.uuid=&status_uuid.u,.access_cb=access_cb,.flags=BLE_GATT_CHR_F_READ|BLE_GATT_CHR_F_READ_ENC},{0}}},{0}};
+static bool bluetooth_enabled(void){
+    xSemaphoreTake(model_lock,portMAX_DELAY);
+    bool on=device_settings.bluetooth;
+    xSemaphoreGive(model_lock);
+    return on;
+}
 static int gap_event(struct ble_gap_event *event,void *arg){
     switch(event->type){
         case BLE_GAP_EVENT_CONNECT:
+            if(event->connect.status==0&&!bluetooth_enabled()){
+                ble_gap_terminate(event->connect.conn_handle,BLE_ERR_REM_USER_CONN_TERM);
+                break;
+            }
             if(event->connect.status==0){connection=event->connect.conn_handle;buddy_connected(connection);xSemaphoreTake(model_lock,portMAX_DELAY);nav_connect(&receiver);xSemaphoreGive(model_lock);ESP_LOGI("ble","Connected; security=%d",ble_gap_security_initiate(connection));}
             else {advertise();}
             break;
@@ -62,7 +72,7 @@ static int gap_event(struct ble_gap_event *event,void *arg){
     }return 0;
 }
 static void advertise(void){
-    if(!synced||!device_settings.bluetooth||connection!=BLE_HS_CONN_HANDLE_NONE||ble_gap_adv_active())return;
+    if(!synced||!bluetooth_enabled()||connection!=BLE_HS_CONN_HANDLE_NONE||ble_gap_adv_active())return;
     struct ble_hs_adv_fields fields={0};fields.flags=BLE_HS_ADV_F_DISC_GEN|BLE_HS_ADV_F_BREDR_UNSUP;
     fields.uuids128=(ble_uuid128_t *)&service_uuid;fields.num_uuids128=1;fields.uuids128_is_complete=0;
     fields.name=(uint8_t *)"RoundOS";fields.name_len=7;fields.name_is_complete=1;

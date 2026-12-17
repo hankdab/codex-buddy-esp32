@@ -86,18 +86,26 @@ bool buddy_pointer(pad_action_t a){
     if(a.op==PAD_ENTER){LOCK();pad_active=conn==peer&&subscribed;UNLOCK();}
     return true;
 }
-void buddy_snapshot(buddy_state_t *out){LOCK();*out=state;UNLOCK();}
+void buddy_snapshot(buddy_state_t *out){
+    LOCK();
+    *out=state;
+    out->bluetooth=device_settings.bluetooth;
+    nav_phase_t phase=receiver.state.phase;
+    out->navigating=(phase==NAV_ACTIVE||phase==NAV_GPS||phase==NAV_OFF_ROUTE)
+        &&now_ms()-receiver.state.last_nav_ms<=NAV_TIMEOUT_MS;
+    UNLOCK();
+}
 
 static uint32_t u32(const uint8_t *p){uint32_t n;memcpy(&n,p,4);return n;}
 static uint16_t u16(const uint8_t *p){return p[0]|(p[1]<<8);}
 static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ctxt,void *arg){
     if(ctxt->op==BLE_GATT_ACCESS_OP_READ_CHR){
         battery_t power=battery_snapshot();
-        char status[320],reset[8];
+        char status[352],reset[8];
         LOCK();
         buddy_reset_tag(reset,state.linked && state.quota>=0 ? state.reset_minutes : 0);
-        int n=snprintf(status,sizeof(status),"{\"v\":2,\"linked\":%d,\"quota\":%d,\"phase\":%d,\"mic\":%d,\"speaker\":%d,\"chimes\":%lu,\"muted\":%d,\"volume\":%d,\"task\":%lu,\"ready\":%d,\"played\":%lu,\"build\":\"0.9.4\",\"reset\":\"%s\",\"bat\":%d,\"chg\":%d,\"usb\":%d,\"proj\":%d,\"pad\":%d,\"ps\":%d,\"wx\":%d}",
-            state.linked,state.quota,state.phase,mic_ok,audio_ready,(unsigned long)tones,device_settings.muted,device_settings.volume,(unsigned long)state.task,state.ready,(unsigned long)completed_tones,reset,power.percent,power.charging,power.usb,project_index,pad_active,state.pad_status,state.weather);
+        int n=snprintf(status,sizeof(status),"{\"v\":2,\"linked\":%d,\"quota\":%d,\"phase\":%d,\"mic\":%d,\"speaker\":%d,\"chimes\":%lu,\"muted\":%d,\"volume\":%d,\"task\":%lu,\"ready\":%d,\"played\":%lu,\"build\":\"0.9.6\",\"reset\":\"%s\",\"bat\":%d,\"chg\":%d,\"usb\":%d,\"proj\":%d,\"pad\":%d,\"ps\":%d,\"wx\":%d,\"asleep\":%d}",
+            state.linked,state.quota,state.phase,mic_ok,audio_ready,(unsigned long)tones,device_settings.muted,device_settings.volume,(unsigned long)state.task,state.ready,(unsigned long)completed_tones,reset,power.percent,power.charging,power.usb,project_index,pad_active,state.pad_status,state.weather,device_display_asleep());
         UNLOCK();
         if(n<0||n>=(int)sizeof(status))return BLE_ATT_ERR_INSUFFICIENT_RES;
         return os_mbuf_append(ctxt->om,status,n)?BLE_ATT_ERR_INSUFFICIENT_RES:0;

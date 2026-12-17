@@ -3,6 +3,7 @@
 #include "battery.h"
 #include "gesture.h"
 #include "pad_input.h"
+#include "quick_link.h"
 #include "assets/weather.inc"
 #include "esp_timer.h"
 #include <stdio.h>
@@ -11,7 +12,7 @@
 LV_FONT_DECLARE(ui_font);
 LV_FONT_DECLARE(buddy_status);
 extern const lv_image_dsc_t buddy_sprites[];
-static lv_obj_t *ring,*quota,*activity,*power,*project,*bar,*fill,*pet,*brand,*wave[11];
+static lv_obj_t *ring,*quota,*activity,*power,*project,*bar,*fill,*pet,*brand,*mic,*wave[12];
 static lv_obj_t *sky;
 static uint8_t sky_mode,sky_frame;
 static void draw_weather(lv_event_t *e){
@@ -41,6 +42,12 @@ static void update_weather(uint8_t kind,int64_t ms){
 }
 static bool pushed,aborted,moved,pet_start,shown,suppress;
 static pad_t pad;
+static quick_link_t quick;
+static lv_obj_t *sheet,*bt_switch,*bt_knob,*bt_icon,*bt_state,*bt_info,*hold_mark;
+static int bt_style;
+static int64_t switch_after;
+static void update_sheet(const buddy_state_t *s);
+static bool radio_busy(const buddy_state_t *s){return s->recording||s->uploading||s->navigating;}
 static lv_obj_t *pad_art,*pad_mode,*home_btn;
 static int64_t pad_last;
 static bool pad_visible;
@@ -51,10 +58,25 @@ static void visible(lv_obj_t *o,bool yes){
 bool buddy_contacts(contacts_t f,bool valid){
     if(!shown)return false;
     int64_t ms=esp_timer_get_time()/1000;
+    if(quick.open){
+        int action=quick_contact(&quick,f,valid,ms);
+        if(action==QUICK_CLOSE)quick=(quick_link_t){0};
+        if(action==QUICK_SWITCH&&ms>=switch_after){
+            buddy_state_t s;buddy_snapshot(&s);
+            if(!radio_busy(&s)){
+                switch_after=ms+650;
+                ble_link_enable(!s.bluetooth);
+            }
+        }
+        if(action!=QUICK_NONE)buddy_refresh();
+        return true;
+    }
     if(!valid)pad.drain=true;
     pad_action_t a=pad_step(&pad,f,(uint32_t)ms);
     suppress=a.consume;
     if(suppress){
+        quick.armed=false;
+        visible(hold_mark,false);
         if(pushed)buddy_release(true);
         pushed=false;aborted=true;
     }
@@ -80,12 +102,47 @@ static lv_obj_t *text(lv_obj_t *root,int y,int w,const lv_font_t *font,uint32_t 
     lv_label_set_long_mode(o,LV_LABEL_LONG_DOT);lv_obj_set_height(o,font->line_height+2);return o;
 }
 static void title(lv_obj_t *o,const char *s){if(strcmp(lv_label_get_text(o),s))lv_label_set_text(o,s);}
+static void setup_sheet(lv_obj_t *root){
+    sheet=shape(root,30,30,406,406,203,0x000000);
+    shape(sheet,31,99,344,208,44,0x111923);
+    bt_icon=text(sheet,141,62,&lv_font_montserrat_24,mint);
+    lv_obj_set_x(bt_icon,52);title(bt_icon,LV_SYMBOL_BLUETOOTH);
+    lv_obj_t *heading=text(sheet,137,82,&buddy_status,0xf5faff);
+    lv_obj_set_x(heading,118);title(heading,"蓝牙");
+    bt_switch=shape(sheet,267,136,82,46,23,mint);
+    bt_knob=shape(bt_switch,41,5,36,36,18,0x062c29);
+    bt_state=text(sheet,196,302,&buddy_status,mint);lv_obj_set_x(bt_state,52);
+    bt_info=text(sheet,242,308,&ui_font,0xa3b9d0);lv_obj_set_x(bt_info,49);
+    shape(sheet,139,313,128,54,27,0x19222c);
+    lv_obj_t *done=text(sheet,323,112,&buddy_status,0xf5faff);
+    lv_obj_set_x(done,147);title(done,"完成");
+    visible(sheet,false);
+}
+static void update_sheet(const buddy_state_t *s){
+    visible(sheet,quick.open);
+    if(!quick.open)return;
+    int style=!s->bluetooth?0:radio_busy(s)?3:s->linked?2:1;
+    if(style==bt_style)return;
+    bt_style=style;
+    bool on=s->bluetooth;
+    uint32_t color=on?mint:0xa3b9d0;
+    lv_obj_set_style_bg_color(bt_switch,lv_color_hex(style==3?0x455261:on?mint:0x303c4a),0);
+    lv_obj_set_x(bt_knob,on?41:5);
+    lv_obj_set_style_bg_color(bt_knob,lv_color_hex(on?0x062c29:0xd9e4f1),0);
+    lv_obj_set_style_text_color(bt_icon,lv_color_hex(color),0);
+    lv_obj_set_style_text_color(bt_state,lv_color_hex(color),0);
+    title(bt_state,!on?"蓝牙已关闭":style==3?"正在使用蓝牙":s->linked?"已连接 Mac":"等待连接 Mac");
+    title(bt_info,!on?"保留配对，开启后可重连":style==3?"请先结束当前操作":s->linked?"关闭会断开当前连接":"请在 Mac 上启动助手");
+}
 static void press_cb(lv_event_t *e){
     lv_event_code_t code=lv_event_get_code(e);
-    if(suppress||pad.on)return;
+    if(suppress||pad.on||quick.open)return;
     if(code==LV_EVENT_PRESSED){
         lv_indev_get_point(lv_indev_active(),&origin);
         aborted=pushed=moved=false;pet_start=inside_pet(origin.x,origin.y);
+        quick=(quick_link_t){.armed=quick_title(origin.x,origin.y),
+            .start={0,origin.x,origin.y},.since=esp_timer_get_time()/1000};
+        visible(hold_mark,quick.armed);
     }
     if(code==LV_EVENT_SHORT_CLICKED&&!moved&&!aborted){
         if(pet_start)happy_until=esp_timer_get_time()/1000+950;
@@ -101,6 +158,15 @@ static void press_cb(lv_event_t *e){
             if(!inside_pet(p.x,p.y)){aborted=true;buddy_release(true);buddy_refresh();}
             return;
         }
+        if(quick.armed){
+            bool open=quick_held(&quick,p.x,p.y,esp_timer_get_time()/1000);
+            visible(hold_mark,quick.armed);
+            if(open){
+                aborted=true;pad=(pad_t){0};
+                buddy_refresh();
+                return;
+            }
+        }
         if(abs(dx)>16||abs(dy)>16)moved=true;
         int step=swipe_direction(dx,dy);
         if(step!=SWIPE_NONE){
@@ -110,6 +176,7 @@ static void press_cb(lv_event_t *e){
         }
     }
     if(code==LV_EVENT_PRESS_LOST||code==LV_EVENT_RELEASED){
+        quick.armed=false;visible(hold_mark,false);
         if(pushed)buddy_release(aborted||code==LV_EVENT_PRESS_LOST);
         pushed=false;buddy_refresh();
     }
@@ -127,6 +194,7 @@ static void home_click(lv_event_t *e){
     if(!suppress&&!pad.on)lv_obj_send_event(lv_event_get_target(e),LV_EVENT_READY, NULL);
 }
 void buddy_screen(lv_obj_t *root,lv_event_cb_t back,int home){
+    quick=(quick_link_t){0};bt_style=-1;switch_after=0;
     shown=true;old_quota=-2;old_frame=-1;happy_until=0;
     lv_obj_set_style_bg_color(root,lv_color_hex(0x000000),0);
     ring=lv_arc_create(root);lv_obj_remove_style_all(ring);lv_obj_set_size(ring,452,452);lv_obj_center(ring);
@@ -138,6 +206,10 @@ void buddy_screen(lv_obj_t *root,lv_event_cb_t back,int home){
     lv_obj_set_style_bg_color(ring,lv_color_white(),LV_PART_KNOB);
     lv_obj_set_style_radius(ring,LV_RADIUS_CIRCLE,LV_PART_KNOB);
     lv_obj_set_style_pad_all(ring,-4,LV_PART_KNOB);
+    hold_mark=shape(root,142,55,182,58,29,0x103530);
+    lv_obj_set_style_border_color(hold_mark,lv_color_hex(mint),0);
+    lv_obj_set_style_border_width(hold_mark,2,0);
+    visible(hold_mark,false);
     brand=art(root,159,63,41);
     quota=text(root,117,152,&lv_font_montserrat_20,mint);
     lv_obj_set_x(quota,68);lv_obj_set_style_text_align(quota,LV_TEXT_ALIGN_RIGHT,0);
@@ -152,9 +224,14 @@ void buddy_screen(lv_obj_t *root,lv_event_cb_t back,int home){
     project=text(root,336,264,&ui_font,0xabbcd2);
     activity=text(root,372,258,&buddy_status,0xf4f8ff);
     bar=shape(root,141,408,184,5,2,0x1c2732);fill=shape(bar,0,0,48,5,2,mint);
-    for(int i=0;i<11;i++){
-        wave[i]=shape(root,170+i*12,379,6,5,3,0xff686f);
-        lv_obj_add_flag(wave[i],LV_OBJ_FLAG_HIDDEN);
+    mic=art(root,215,355,BUDDY_MIC_ID);
+    lv_obj_remove_flag(mic,LV_OBJ_FLAG_CLICKABLE);
+    visible(mic,false);
+    for(int i=0;i<12;i++){
+        int distance=i<6?5-i:i-6;
+        wave[i]=art(root,230+(i<6?-1:1)*(30+10*distance),358,BUDDY_METER_ID);
+        lv_obj_remove_flag(wave[i],LV_OBJ_FLAG_CLICKABLE);
+        visible(wave[i],false);
     }
     lv_obj_t *surface=shape(root,0,0,466,426,0,0);
     lv_obj_set_style_bg_opa(surface,LV_OPA_TRANSP,0);
@@ -173,6 +250,7 @@ void buddy_screen(lv_obj_t *root,lv_event_cb_t back,int home){
     lv_obj_add_event_cb(home_btn,back,LV_EVENT_READY,(void *)(intptr_t)home);
     shape(home_btn,28,8,58,5,3,0x85929e);
     lv_obj_move_to_index(ring,-1);
+    setup_sheet(root);
 }
 // At the bottom of the dial the ring narrows quickly. Longer prompts
 // get a single, wider line above the arc. Keep room for descenders and the bar.
@@ -194,6 +272,12 @@ void buddy_refresh(void){
 
     static const char *phases[]={"","","等待确认","已完成","任务失败","已中止","","",""};
     buddy_state_t s;buddy_snapshot(&s);int64_t ms=esp_timer_get_time()/1000;
+    if(quick.open&&ms-quick.changed>=6000){
+        if(quick.tracking||quick.drain)pad.drain=true;
+        quick=(quick_link_t){0};
+    }
+    update_sheet(&s);
+    if(!s.bluetooth){s.linked=false;s.recording=false;s.uploading=false;}
     char a[150]="";int q=s.linked?s.quota:-1;
     if(pad.on&&(!s.linked||ms-pad_last>120000)){
         buddy_pointer((pad_action_t){.op=PAD_EXIT});
@@ -228,25 +312,28 @@ void buddy_refresh(void){
         lv_obj_set_style_arc_color(ring,lv_color_hex(c),LV_PART_INDICATOR);
         lv_obj_set_style_text_color(quota,lv_color_hex(q<0?0x9baaba:c),0);
     }
-    if(q<0)title(quota,"--");
+    if(q<0)title(quota,s.bluetooth?"--":LV_SYMBOL_BLUETOOTH "  --");
     else{
         char reset[8];
         buddy_reset_tag(reset,s.reset_minutes);
         snprintf(a,sizeof(a),"%s%s%d%%",reset,*reset?"  ":"",q);
         title(quota,a);
     }
+    bool listening=s.linked&&s.recording&&!pad.on;
+    visible(mic,listening);
+    for(int i=0;i<12;i++){
+        visible(wave[i],listening);
+        if(!listening)continue;
+        // Centre columns are most sensitive. Silence leaves one still row.
+        int distance=i<6?5-i:i-6;
+        int level=LV_MIN(4,s.level/(600+distance*370));
+        const lv_image_dsc_t *src=&buddy_sprites[BUDDY_METER_ID+level];
+        if(lv_image_get_src(wave[i])!=src)lv_image_set_src(wave[i],src);
+    }
     if(pad.on){
         lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);
-        for(int i=0;i<11;i++)lv_obj_add_flag(wave[i],LV_OBJ_FLAG_HIDDEN);
         caption("",s.pad_status==1?"双指长按退出":s.pad_status==2?"请在 Mac 授权":s.pad_status==3?"请在 Mac 确认":"请检查 Mac 助手");
         return;
-    }
-    for(int i=0;i<11;i++){
-        if(!s.recording){lv_obj_add_flag(wave[i],LV_OBJ_FLAG_HIDDEN);continue;}
-        int level=LV_MIN(32,s.level/360);
-        int height=6+((i*7+ms/140)%11+5)*(7-abs(i-5))*(level+4)/105;
-        lv_obj_set_height(wave[i],height);lv_obj_set_y(wave[i],381-height/2);
-        lv_obj_remove_flag(wave[i],LV_OBJ_FLAG_HIDDEN);
     }
     uint32_t secs=s.elapsed+((s.linked&&s.phase==B_WORK)?(ms-s.seen)/1000:0);
     bool working=s.phase==B_WORK||s.phase==B_ASR||s.uploading||s.phase==B_SENT;
@@ -263,7 +350,7 @@ void buddy_refresh(void){
         lv_obj_set_pos(pet,pet_pos[frame][0],pet_pos[frame][1]);old_frame=frame;}
     int width=0,x=0;
     a[0]=0;
-    if(!s.linked)snprintf(a,sizeof(a),"未连接 Mac");
+    if(!s.linked)snprintf(a,sizeof(a),"%s",s.bluetooth?"未连接 Mac":"蓝牙已关闭");
     else if(s.recording){caption("","");lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);return;}
     else if(ms<s.notice_until)snprintf(a,sizeof(a),"%s",s.notice);
     else{

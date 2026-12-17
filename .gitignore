@@ -28,3 +28,9 @@ output/codex/preview.html
 output/codex/*.bin
 output/codex/RoundPad.png
 output/codex/RoundPad-1024.png
+# Private live-action promo exports and local interaction concepts
+output/film/
+output/codex/蓝牙快捷开关*
+
+# Local rendering copy of docs/weather.gif
+output/codex/像素天气与语音.gif

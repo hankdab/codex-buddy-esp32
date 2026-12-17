@@ -16,7 +16,7 @@ typedef struct {
     uint16_t reset_minutes;
     char detail[100];
     uint64_t seen;
-    bool linked, ready, recording, uploading;
+    bool linked, ready, recording, uploading, bluetooth, navigating;
     uint8_t pad_status, weather;
     char project[80];
     int level, seconds;
@@ -29,6 +29,7 @@ void buddy_connected(uint16_t conn);
 void buddy_offline(void);
 void buddy_subscribe(uint16_t attr, bool on);
 void buddy_tick(void);
+void ble_link_enable(bool on);
 void buddy_screen(lv_obj_t *root, lv_event_cb_t back, int home);
 void buddy_refresh(void);
 void buddy_exit(void);

@@ -1,4 +1,4 @@
-// Rebuild only the 41 transparent animation planes in the exact, unsigned 0.9.4 image.
+// Rebuild only the 41 transparent animation planes in the exact, unsigned 0.9.6 image.
 const {Resvg}=require('@resvg/resvg-js');
 const fs=require('node:fs'),crypto=require('node:crypto'),path=require('node:path');
 const layout=require('./layout.json');
@@ -7,7 +7,7 @@ const sha=b=>crypto.createHash('sha256').update(b).digest();
 const [, ,input,atlas,dest]=process.argv;
 check(input&&atlas&&dest,'用法  node replace.cjs 官方完整.bin 图集.png 自定义.bin');
 const data=fs.readFileSync(input);
-check(sha(data).toString('hex')===layout.sha256,'输入必须是原版 Codex Buddy 0.9.4 完整 BIN');
+check(sha(data).toString('hex')===layout.sha256,'输入必须是原版 Codex Buddy 0.9.6 完整 BIN');
 const raw=fs.readFileSync(atlas);
 check(raw.toString('hex',0,8)==='89504e470d0a1a0a'&&raw.readUInt32BE(16)===1536&&raw.readUInt32BE(20)===1872,'请使用 1536 × 1872 透明 PNG');
 const svg='<image width="1536" height="1872" href="data:image/png;base64,'+raw.toString('base64')+'"/>';

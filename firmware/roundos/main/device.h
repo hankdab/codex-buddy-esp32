@@ -20,4 +20,7 @@ esp_err_t device_wifi_join(const char *ssid,const char *password);
 void device_set_time(int64_t epoch);
 void ble_link_init(void);
 void ble_link_enable(bool on);
+esp_err_t device_display_power(bool on);
+bool device_display_asleep(void);
+bool ui_consume_wake(uint64_t now, bool valid, unsigned fingers);
 void ui_start(void);
